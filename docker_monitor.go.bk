@@ -1,0 +1,1670 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/docker/docker/api/types"
+	"github.com/docker/docker/api/types/events"
+	"github.com/docker/docker/api/types/filters"
+	"github.com/docker/docker/client"
+	"github.com/gorilla/websocket"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/net/context"
+)
+
+// 全局变量
+var (
+	dockerCli       *client.Client
+	ctx             = context.Background()
+	upgrader        = websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	clients         = make(map[*Client]bool)
+	clientsMutex    sync.Mutex
+	broadcast       = make(chan []byte)
+	containerStats  = make(map[string]ContainerStats) // 存储docker stats数据
+	statsMutex      sync.Mutex
+	containerCounts = ContainerCounts{
+		Running:      0,
+		Stopped:      0,
+		Abnormal:     0,
+		TodayChanges: 0,
+	}
+	todayChanges []ContainerStatusChange
+	changeMutex  sync.Mutex
+
+	// 服务器监控相关变量
+	serverConfig     ServerConfig
+	serverStats      map[string]ServerStats
+	serverStatsMutex sync.Mutex
+	sshClients       map[string]*ssh.Client
+	sshMutex         sync.Mutex
+
+	// 飞书Webhook地址
+	feishuWebhookURL = "https://open.larksuite.com/open-apis/bot/v2/hook/22ea4fef-4e7d-420c-ad0c-41b3a814578d"
+	// 记录每个容器最后一次发送通知的时间，用于限制通知频率
+	lastNotificationTime = make(map[string]time.Time)
+	notificationMutex    sync.Mutex
+	// 通知频率限制（秒）
+	notificationInterval = 45 * time.Second
+)
+
+// 容器统计信息结构体 - 新增CPU限制字段
+type ContainerStats struct {
+	CPUPercent float64
+	CPULimit   float64 // CPU限制(核心数)
+	MemUsage   string
+	MemLimit   string
+	MemPercent float64
+	Timestamp  time.Time
+	Name       string // 容器名称，用于备选匹配
+}
+
+// 客户端结构体
+type Client struct {
+	conn *websocket.Conn
+	mu   sync.Mutex
+}
+
+// 容器资源统计结构体 - 新增CPU限制相关字段
+type ContainerResourceStats struct {
+	CPUUsage    int     `json:"cpuUsage"`
+	CPULimit    float64 `json:"cpuLimit"`    // CPU限制(核心数)
+	CPUUsedPerc float64 `json:"cpuUsedPerc"` // CPU使用率百分比(相对于限制)
+	MemoryUsage int     `json:"memoryUsage"`
+	MemoryUsed  string  `json:"memoryUsed"`
+	MemoryLimit string  `json:"memoryLimit"`
+}
+
+// 其他数据结构保持不变...
+type MemoryStats struct {
+	Usage     int    `json:"usage"`
+	Total     string `json:"total"`
+	Used      string `json:"used"`
+	Available string `json:"available"`
+	Free      string `json:"free"`
+}
+
+type CPUStats struct {
+	Usage int `json:"usage"`
+}
+
+type HostResources struct {
+	CPU    CPUStats    `json:"cpu"`
+	Memory MemoryStats `json:"memory"`
+}
+
+type ContainerInfo struct {
+	ID             string                 `json:"id"`
+	Name           string                 `json:"name"`
+	Status         string                 `json:"status"`
+	StandardStatus string                 `json:"standardStatus"`
+	LastChange     string                 `json:"lastChange"`
+	Resources      ContainerResourceStats `json:"resources"`
+	Details        ContainerDetails       `json:"details"`
+}
+
+type ContainerDetails struct {
+	Image        string `json:"image"`
+	Created      string `json:"created"`
+	RestartCount int    `json:"restartCount"`
+	Ports        string `json:"ports"`
+	IPAddress    string `json:"ipAddress"`
+}
+
+type Notification struct {
+	ContainerName string    `json:"containerName"`
+	Message       string    `json:"message"`
+	Time          string    `json:"time"`
+	Timestamp     time.Time `json:"timestamp"`
+	Read          bool      `json:"read"`
+}
+
+type WebSocketMessage struct {
+	Type             string                   `json:"type"`
+	Containers       []ContainerInfo          `json:"containers,omitempty"`
+	HostResources    HostResources            `json:"hostResources,omitempty"`
+	Notification     *Notification            `json:"notification,omitempty"`
+	ContainerCounts  ContainerCounts          `json:"containerCounts,omitempty"`
+	TodayChanges     []ContainerStatusChange  `json:"todayChanges,omitempty"`
+	ServerStats      []ServerStats            `json:"serverStats,omitempty"`
+	EnvironmentStats map[string][]ServerStats `json:"environmentStats,omitempty"`
+	ServerProcesses  map[string][]ProcessInfo `json:"serverProcesses,omitempty"`
+	Environment      string                   `json:"environment,omitempty"`
+	ServerName       string                   `json:"serverName,omitempty"`
+}
+
+type ContainerCounts struct {
+	Running      int `json:"running"`
+	Stopped      int `json:"stopped"`
+	Abnormal     int `json:"abnormal"`
+	TodayChanges int `json:"todayChanges"`
+}
+
+type ContainerStatusChange struct {
+	ContainerName string    `json:"containerName"`
+	OldStatus     string    `json:"oldStatus"`
+	NewStatus     string    `json:"newStatus"`
+	Time          string    `json:"time"`
+	Timestamp     time.Time `json:"timestamp"`
+}
+
+// 飞书消息结构体
+type FeishuMessage struct {
+	MsgType string `json:"msg_type"`
+	Content struct {
+		Text string `json:"text"`
+	} `json:"content"`
+}
+
+// 服务器配置结构
+type ServerConfig struct {
+	Dev map[string]Server `json:"dev"`
+	Pre map[string]Server `json:"pre"`
+	Pro map[string]Server `json:"pro"`
+}
+
+// 单个服务器信息
+type Server struct {
+	IP      string `json:"ip"`
+	User    string `json:"user"`
+	KeyPath string `json:"keyPath"`
+}
+
+// 服务器统计信息
+type ServerStats struct {
+	Name        string        `json:"name"`
+	Environment string        `json:"environment"`
+	IP          string        `json:"ip"`
+	CPUUsage    float64       `json:"cpuUsage"`
+	MemoryUsage float64       `json:"memoryUsage"`
+	DiskUsage   float64       `json:"diskUsage"`
+	LoadAverage [3]float64    `json:"loadAverage"`
+	Uptime      string        `json:"uptime"`
+	LastChecked time.Time     `json:"lastChecked"`
+	Status      string        `json:"status"`
+	Processes   []ProcessInfo `json:"processes"`
+}
+
+// 进程信息
+type ProcessInfo struct {
+	PID         int     `json:"pid"`
+	Name        string  `json:"name"`
+	CPUUsage    float64 `json:"cpuUsage"`
+	MemoryUsage float64 `json:"memoryUsage"`
+	Command     string  `json:"command"`
+	User        string  `json:"user"`
+}
+
+// 初始化Docker客户端
+func initDockerClient() error {
+	var err error
+	dockerCli, err = client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	return err
+}
+
+// 加载服务器配置
+func loadServerConfig(path string) (ServerConfig, error) {
+	var config ServerConfig
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return config, err
+	}
+
+	err = json.Unmarshal(data, &config)
+	return config, err
+}
+
+// 初始化SSH客户端
+func initSSHClient(server Server) (*ssh.Client, error) {
+	key, err := os.ReadFile(server.KeyPath)
+	if err != nil {
+		return nil, fmt.Errorf("无法读取私钥文件: %v", err)
+	}
+
+	signer, err := ssh.ParsePrivateKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("无法解析私钥: %v", err)
+	}
+
+	config := &ssh.ClientConfig{
+		User: server.User,
+		Auth: []ssh.AuthMethod{
+			ssh.PublicKeys(signer),
+		},
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         10 * time.Second,
+	}
+
+	client, err := ssh.Dial("tcp", fmt.Sprintf("%s:22", server.IP), config)
+	if err != nil {
+		return nil, fmt.Errorf("无法连接到服务器: %v", err)
+	}
+
+	return client, nil
+}
+
+// 初始化服务器监控
+func initServerMonitoring(configPath string) error {
+	var err error
+
+	// 加载服务器配置
+	serverConfig, err = loadServerConfig(configPath)
+	if err != nil {
+		return fmt.Errorf("加载服务器配置失败: %v", err)
+	}
+
+	// 初始化数据结构
+	serverStats = make(map[string]ServerStats)
+	sshClients = make(map[string]*ssh.Client)
+
+	// 初始化所有服务器的SSH连接
+	sshMutex.Lock()
+	defer sshMutex.Unlock()
+
+	// 开发环境服务器
+	for name, server := range serverConfig.Dev {
+		client, err := initSSHClient(server)
+		if err != nil {
+			log.Printf("初始化服务器 %s SSH连接失败: %v", name, err)
+			continue
+		}
+		sshClients[name] = client
+
+		// 初始化服务器统计信息
+		serverStats[name] = ServerStats{
+			Name:        name,
+			Environment: "dev",
+			IP:          server.IP,
+			Status:      "connected",
+		}
+	}
+
+	// 预发布环境服务器
+	for name, server := range serverConfig.Pre {
+		client, err := initSSHClient(server)
+		if err != nil {
+			log.Printf("初始化服务器 %s SSH连接失败: %v", name, err)
+			continue
+		}
+		sshClients[name] = client
+
+		// 初始化服务器统计信息
+		serverStats[name] = ServerStats{
+			Name:        name,
+			Environment: "pre",
+			IP:          server.IP,
+			Status:      "connected",
+		}
+	}
+
+	// 生产环境服务器
+	for name, server := range serverConfig.Pro {
+		client, err := initSSHClient(server)
+		if err != nil {
+			log.Printf("初始化服务器 %s SSH连接失败: %v", name, err)
+			continue
+		}
+		sshClients[name] = client
+
+		// 初始化服务器统计信息
+		serverStats[name] = ServerStats{
+			Name:        name,
+			Environment: "pro",
+			IP:          server.IP,
+			Status:      "connected",
+		}
+	}
+
+	// 启动服务器监控 goroutine
+	go monitorServers()
+
+	return nil
+}
+
+// 在远程服务器上执行命令
+func executeRemoteCommand(serverName string, cmd string) (string, error) {
+	sshMutex.Lock()
+	client, exists := sshClients[serverName]
+	sshMutex.Unlock()
+
+	if !exists || client == nil {
+		// 尝试重新连接
+		var server Server
+		// var env string
+
+		// 查找服务器信息
+		found := false
+		for name, s := range serverConfig.Dev {
+			if name == serverName {
+				server = s
+				//env = "dev"
+				found = true
+				break
+			}
+		}
+		if !found {
+			for name, s := range serverConfig.Pre {
+				if name == serverName {
+					server = s
+					//env = "pre"
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			for name, s := range serverConfig.Pro {
+				if name == serverName {
+					server = s
+					//env = "pro"
+					found = true
+					break
+				}
+			}
+		}
+
+		if !found {
+			return "", fmt.Errorf("服务器 %s 不存在", serverName)
+		}
+
+		// 重新连接
+		newClient, err := initSSHClient(server)
+		if err != nil {
+			return "", fmt.Errorf("重新连接服务器失败: %v", err)
+		}
+
+		sshMutex.Lock()
+		sshClients[serverName] = newClient
+		client = newClient
+		sshMutex.Unlock()
+
+		// 更新服务器状态
+		serverStatsMutex.Lock()
+		if stats, exists := serverStats[serverName]; exists {
+			stats.Status = "connected"
+			serverStats[serverName] = stats
+		}
+		serverStatsMutex.Unlock()
+	}
+
+	session, err := client.NewSession()
+	if err != nil {
+		return "", fmt.Errorf("创建会话失败: %v", err)
+	}
+	defer session.Close()
+
+	var outputBuf bytes.Buffer
+	session.Stdout = &outputBuf
+	session.Stderr = &outputBuf
+
+	err = session.Run(cmd)
+	output := outputBuf.String()
+
+	if err != nil {
+		return output, fmt.Errorf("命令执行失败: %v, 输出: %s", err, output)
+	}
+
+	return output, nil
+}
+
+// 获取服务器CPU使用率
+func getServerCPUUsage(serverName string) (float64, error) {
+	output, err := executeRemoteCommand(serverName, "top -bn1 | grep 'Cpu(s)' | awk '{print $2 + $4}'")
+	if err != nil {
+		return 0, err
+	}
+
+	usage, err := strconv.ParseFloat(strings.TrimSpace(output), 64)
+	if err != nil {
+		return 0, fmt.Errorf("解析CPU使用率失败: %v", err)
+	}
+
+	return usage, nil
+}
+
+// 获取服务器内存使用率
+func getServerMemoryUsage(serverName string) (float64, error) {
+	output, err := executeRemoteCommand(serverName, "free | grep Mem | awk '{print $3/$2 * 100.0}'")
+	if err != nil {
+		return 0, err
+	}
+
+	usage, err := strconv.ParseFloat(strings.TrimSpace(output), 64)
+	if err != nil {
+		return 0, fmt.Errorf("解析内存使用率失败: %v", err)
+	}
+
+	return usage, nil
+}
+
+// 获取服务器磁盘使用率
+func getServerDiskUsage(serverName string) (float64, error) {
+	output, err := executeRemoteCommand(serverName, "df -P / | tail -1 | awk '{print $5}' | sed 's/%//'")
+	if err != nil {
+		return 0, err
+	}
+
+	usage, err := strconv.ParseFloat(strings.TrimSpace(output), 64)
+	if err != nil {
+		return 0, fmt.Errorf("解析磁盘使用率失败: %v", err)
+	}
+
+	return usage, nil
+}
+
+// 获取服务器负载平均值
+func getServerLoadAverage(serverName string) ([3]float64, error) {
+	output, err := executeRemoteCommand(serverName, "cat /proc/loadavg | awk '{print $1, $2, $3}'")
+	if err != nil {
+		return [3]float64{}, err
+	}
+
+	parts := strings.Fields(strings.TrimSpace(output))
+	if len(parts) != 3 {
+		return [3]float64{}, fmt.Errorf("负载平均值格式不正确: %s", output)
+	}
+
+	var loadAvg [3]float64
+	for i := 0; i < 3; i++ {
+		val, err := strconv.ParseFloat(parts[i], 64)
+		if err != nil {
+			return [3]float64{}, fmt.Errorf("解析负载平均值失败: %v", err)
+		}
+		loadAvg[i] = val
+	}
+
+	return loadAvg, nil
+}
+
+// 获取服务器运行时间
+func getServerUptime(serverName string) (string, error) {
+	output, err := executeRemoteCommand(serverName, "uptime | awk -F'up' '{print $2}' | awk -F',' '{print $1}' | sed 's/^ *//'")
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(output), nil
+}
+
+// 获取服务器上的Golang进程
+func getServerGolangProcesses(serverName string) ([]ProcessInfo, error) {
+	output, err := executeRemoteCommand(serverName, `ps -eo pid,user,%cpu,%mem,cmd --sort=-%cpu | grep -i 'go\|golang' | grep -v grep | head -10`)
+	if err != nil {
+		return nil, err
+	}
+
+	scanner := bufio.NewScanner(strings.NewReader(output))
+	var processes []ProcessInfo
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+
+		parts := strings.Fields(line)
+		if len(parts) < 5 {
+			continue
+		}
+
+		pid, err := strconv.Atoi(parts[0])
+		if err != nil {
+			continue
+		}
+
+		cpu, err := strconv.ParseFloat(parts[2], 64)
+		if err != nil {
+			continue
+		}
+
+		mem, err := strconv.ParseFloat(parts[3], 64)
+		if err != nil {
+			continue
+		}
+
+		processes = append(processes, ProcessInfo{
+			PID:         pid,
+			User:        parts[1],
+			CPUUsage:    cpu,
+			MemoryUsage: mem,
+			Command:     strings.Join(parts[4:], " "),
+			Name:        parts[4],
+		})
+	}
+
+	return processes, nil
+}
+
+// 收集服务器统计信息
+func collectServerStats(serverName string) {
+	stats, exists := serverStats[serverName]
+	if !exists {
+		return
+	}
+
+	// 更新服务器状态为检查中
+	serverStatsMutex.Lock()
+	stats.Status = "checking"
+	serverStats[serverName] = stats
+	serverStatsMutex.Unlock()
+
+	// 收集各项指标
+	cpuUsage, cpuErr := getServerCPUUsage(serverName)
+	memUsage, memErr := getServerMemoryUsage(serverName)
+	diskUsage, diskErr := getServerDiskUsage(serverName)
+	loadAvg, loadErr := getServerLoadAverage(serverName)
+	uptime, uptimeErr := getServerUptime(serverName)
+	processes, procErr := getServerGolangProcesses(serverName)
+
+	// 更新统计信息
+	serverStatsMutex.Lock()
+	defer serverStatsMutex.Unlock()
+
+	stats = serverStats[serverName]
+	stats.LastChecked = time.Now()
+
+	if cpuErr == nil {
+		stats.CPUUsage = cpuUsage
+	}
+	if memErr == nil {
+		stats.MemoryUsage = memUsage
+	}
+	if diskErr == nil {
+		stats.DiskUsage = diskUsage
+	}
+	if loadErr == nil {
+		stats.LoadAverage = loadAvg
+	}
+	if uptimeErr == nil {
+		stats.Uptime = uptime
+	}
+	if procErr == nil {
+		stats.Processes = processes
+	}
+
+	// 确定服务器状态
+	if cpuErr != nil || memErr != nil {
+		stats.Status = "error"
+	} else {
+		stats.Status = "healthy"
+	}
+
+	serverStats[serverName] = stats
+}
+
+// 监控所有服务器
+func monitorServers() {
+	// 初始收集一次所有服务器的信息
+	for name := range serverStats {
+		go collectServerStats(name)
+	}
+
+	// 定时更新服务器信息（每30秒）
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	// 环境统计信息推送定时器（每10秒）
+	envTicker := time.NewTicker(10 * time.Second)
+	defer envTicker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			// 逐个更新服务器信息，避免同时连接造成负担
+			for name := range serverStats {
+				go collectServerStats(name)
+				time.Sleep(1 * time.Second) // 错开时间
+			}
+		case <-envTicker.C:
+			// 推送各环境的统计信息
+			pushEnvironmentStats()
+		}
+	}
+}
+
+// 推送环境统计信息
+func pushEnvironmentStats() {
+	serverStatsMutex.Lock()
+	defer serverStatsMutex.Unlock()
+
+	// 按环境分组
+	envStats := make(map[string][]ServerStats)
+
+	for _, stats := range serverStats {
+		env := stats.Environment
+		if _, exists := envStats[env]; !exists {
+			envStats[env] = []ServerStats{}
+		}
+		envStats[env] = append(envStats[env], stats)
+	}
+
+	// 发送到所有客户端
+	message := WebSocketMessage{
+		Type:             "environment_stats",
+		EnvironmentStats: envStats,
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("序列化环境统计信息失败: %v", err)
+		return
+	}
+
+	broadcast <- data
+}
+
+// 发送飞书通知
+func sendFeishuNotification(containerName, containerID, oldStatus, oldStatusDetail, newStatus, newStatusDetail, timeStr string) error {
+	// 构建通知内容
+	content := fmt.Sprintf("🚨 🚨 容器状态变更 🚨 🚨\n\n")
+	content += fmt.Sprintf("📦 名称: %s\n", containerName)
+	content += fmt.Sprintf("🔍 ID: %s\n", containerID)
+	content += fmt.Sprintf("🔴 旧状态: %s\n   详情: %s\n", oldStatus, oldStatusDetail)
+	content += fmt.Sprintf("👉 新状态: %s\n   详情: %s\n", newStatus, newStatusDetail)
+	content += fmt.Sprintf("⏰ 时间: %s\n", timeStr)
+	content += fmt.Sprintf("📍 提示: 容器状态从%s变为%s", oldStatus, newStatus)
+
+	// 创建飞书消息结构
+	msg := FeishuMessage{
+		MsgType: "text",
+	}
+	msg.Content.Text = content
+
+	// 序列化消息为JSON
+	msgBytes, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("序列化飞书消息失败: %v", err)
+	}
+
+	// 发送HTTP请求
+	resp, err := http.Post(feishuWebhookURL, "application/json", bytes.NewBuffer(msgBytes))
+	if err != nil {
+		return fmt.Errorf("发送飞书通知失败: %v", err)
+	}
+	defer resp.Body.Close()
+
+	// 检查响应状态
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("飞书通知返回非成功状态: %s", resp.Status)
+	}
+
+	log.Printf("飞书通知发送成功: %s", containerName)
+	return nil
+}
+
+// 检查是否可以发送通知（频率控制）
+func canSendNotification(containerID string) bool {
+	notificationMutex.Lock()
+	defer notificationMutex.Unlock()
+
+	lastTime, exists := lastNotificationTime[containerID]
+	now := time.Now()
+
+	// 如果不存在记录或已超过通知间隔，则可以发送
+	if !exists || now.Sub(lastTime) >= notificationInterval {
+		lastNotificationTime[containerID] = now
+		return true
+	}
+
+	return false
+}
+
+// 获取容器CPU限制 (NanoCpus转换为核心数)
+func getContainerCPULimit(containerID string) (float64, error) {
+	inspect, err := dockerCli.ContainerInspect(ctx, containerID)
+	if err != nil {
+		return 0, fmt.Errorf("获取容器信息失败: %v", err)
+	}
+
+	// NanoCPUs是纳秒级CPU限制，1核 = 1e9纳秒
+	if inspect.HostConfig.NanoCPUs > 0 {
+		return float64(inspect.HostConfig.NanoCPUs) / 1e9, nil
+	}
+
+	// 处理CPUPeriod和CPUQuota
+	if inspect.HostConfig.CPUPeriod > 0 && inspect.HostConfig.CPUQuota > 0 {
+		return float64(inspect.HostConfig.CPUQuota) / float64(inspect.HostConfig.CPUPeriod), nil
+	}
+
+	// 如果都没有设置，返回0表示无限制
+	return 0, nil
+}
+
+// WebSocket处理器
+func wsHandler(w http.ResponseWriter, r *http.Request) {
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("WebSocket升级失败: %v", err)
+		return
+	}
+	defer conn.Close()
+
+	client := &Client{conn: conn}
+
+	clientsMutex.Lock()
+	clients[client] = true
+	log.Printf("新客户端连接，当前连接数: %d", len(clients))
+	clientsMutex.Unlock()
+
+	if err := sendCurrentState(client); err != nil {
+		log.Printf("发送初始状态失败: %v", err)
+		clientsMutex.Lock()
+		delete(clients, client)
+		clientsMutex.Unlock()
+		return
+	}
+
+	// 处理客户端消息
+	for {
+		_, msg, err := client.conn.ReadMessage()
+		if err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
+				log.Printf("读取WebSocket消息错误: %v", err)
+			} else {
+				log.Printf("客户端正常断开连接: %v", err)
+			}
+			break
+		}
+
+		// 解析客户端请求
+		var clientMsg WebSocketMessage
+		if err := json.Unmarshal(msg, &clientMsg); err == nil {
+			handleClientMessage(clientMsg, client)
+		} else {
+			log.Printf("解析客户端消息失败: %v", err)
+		}
+	}
+
+	clientsMutex.Lock()
+	delete(clients, client)
+	log.Printf("客户端断开连接，当前连接数: %d", len(clients))
+	clientsMutex.Unlock()
+}
+
+// 处理客户端消息
+func handleClientMessage(msg WebSocketMessage, client *Client) {
+	switch msg.Type {
+	case "request_server_stats":
+		if msg.Environment != "" {
+			pushEnvironmentServerStats(msg.Environment, client)
+		} else {
+			pushAllServerStats(client)
+		}
+	case "request_server_processes":
+		if msg.ServerName != "" {
+			pushServerProcesses(msg.ServerName, client)
+		}
+	}
+}
+
+// 向特定客户端推送环境服务器统计
+func pushEnvironmentServerStats(environment string, client *Client) {
+	serverStatsMutex.Lock()
+	defer serverStatsMutex.Unlock()
+
+	servers := make([]ServerStats, 0)
+	for _, stats := range serverStats {
+		if stats.Environment == environment {
+			servers = append(servers, stats)
+		}
+	}
+
+	message := WebSocketMessage{
+		Type:        "server_stats",
+		ServerStats: servers,
+		Environment: environment,
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("序列化服务器统计信息失败: %v", err)
+		return
+	}
+
+	client.WriteMessage(websocket.TextMessage, data)
+}
+
+// 向特定客户端推送所有服务器统计
+func pushAllServerStats(client *Client) {
+	serverStatsMutex.Lock()
+	defer serverStatsMutex.Unlock()
+
+	servers := make([]ServerStats, 0, len(serverStats))
+	for _, stats := range serverStats {
+		servers = append(servers, stats)
+	}
+
+	message := WebSocketMessage{
+		Type:        "server_stats",
+		ServerStats: servers,
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("序列化服务器统计信息失败: %v", err)
+		return
+	}
+
+	client.WriteMessage(websocket.TextMessage, data)
+}
+
+// 向特定客户端推送服务器进程信息
+func pushServerProcesses(serverName string, client *Client) {
+	serverStatsMutex.Lock()
+	defer serverStatsMutex.Unlock()
+
+	stats, exists := serverStats[serverName]
+	if !exists {
+		return
+	}
+
+	message := WebSocketMessage{
+		Type:       "server_processes",
+		ServerName: serverName,
+		ServerProcesses: map[string][]ProcessInfo{
+			serverName: stats.Processes,
+		},
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("序列化服务器进程信息失败: %v", err)
+		return
+	}
+
+	client.WriteMessage(websocket.TextMessage, data)
+}
+
+// 带锁的消息发送方法
+func (c *Client) WriteMessage(messageType int, data []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn.WriteMessage(messageType, data)
+}
+
+// 发送当前状态给客户端
+func sendCurrentState(client *Client) error {
+	containers, err := getContainers()
+	if err != nil {
+		return fmt.Errorf("获取容器列表失败: %v", err)
+	}
+
+	hostResources, err := getHostResources()
+	if err != nil {
+		return fmt.Errorf("获取主机资源失败: %v", err)
+	}
+
+	changeMutex.Lock()
+	defer changeMutex.Unlock()
+
+	// 获取服务器统计信息
+	serverStatsMutex.Lock()
+	allServers := make([]ServerStats, 0, len(serverStats))
+	for _, stats := range serverStats {
+		allServers = append(allServers, stats)
+	}
+	serverStatsMutex.Unlock()
+
+	message := WebSocketMessage{
+		Type:            "full_state",
+		Containers:      containers,
+		HostResources:   hostResources,
+		ContainerCounts: containerCounts,
+		TodayChanges:    todayChanges,
+		ServerStats:     allServers,
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		return fmt.Errorf("JSON序列化失败: %v", err)
+	}
+
+	return client.WriteMessage(websocket.TextMessage, data)
+}
+
+// 处理消息广播
+func handleMessages() {
+	for {
+		message := <-broadcast
+		clientsMutex.Lock()
+		currentClients := make([]*Client, 0, len(clients))
+		for client := range clients {
+			currentClients = append(currentClients, client)
+		}
+		clientsMutex.Unlock()
+
+		for _, client := range currentClients {
+			if err := client.WriteMessage(websocket.TextMessage, message); err != nil {
+				log.Printf("发送消息失败: %v", err)
+				clientsMutex.Lock()
+				delete(clients, client)
+				clientsMutex.Unlock()
+				client.conn.Close()
+			}
+		}
+	}
+}
+
+// 获取主机资源使用情况
+func getHostResources() (HostResources, error) {
+	var resources HostResources
+
+	cpuUsage, err := getHostCPUUsage()
+	if err != nil {
+		log.Printf("获取CPU使用率失败: %v", err)
+	} else {
+		resources.CPU = CPUStats{Usage: cpuUsage}
+	}
+
+	memoryStats, err := getHostMemoryUsage()
+	if err != nil {
+		log.Printf("获取内存使用率失败: %v", err)
+	} else {
+		resources.Memory = memoryStats
+	}
+
+	return resources, nil
+}
+
+// 获取主机CPU使用率
+func getHostCPUUsage() (int, error) {
+	output, err := exec.Command("mpstat").Output()
+	if err != nil {
+		return 0, fmt.Errorf("执行mpstat命令失败: %v", err)
+	}
+
+	lines := strings.Split(string(output), "\n")
+	var idle float64
+	found := false
+
+	for _, line := range lines {
+		trimmedLine := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmedLine, "all") {
+			parts := strings.Fields(trimmedLine)
+			if len(parts) >= 11 {
+				idle, err = strconv.ParseFloat(parts[10], 64)
+				if err != nil {
+					return 0, fmt.Errorf("解析CPU使用率失败: %v", err)
+				}
+				found = true
+				break
+			}
+		}
+	}
+
+	if !found {
+		titleFound := false
+		for _, line := range lines {
+			trimmedLine := strings.TrimSpace(line)
+			if strings.Contains(trimmedLine, "%idle") {
+				titleFound = true
+				continue
+			}
+
+			if titleFound && trimmedLine != "" {
+				parts := strings.Fields(trimmedLine)
+				if len(parts) >= 1 {
+					idle, err = strconv.ParseFloat(parts[len(parts)-1], 64)
+					if err == nil {
+						found = true
+						break
+					}
+
+					if len(parts) >= 2 {
+						idle, err = strconv.ParseFloat(parts[len(parts)-2], 64)
+						if err == nil {
+							found = true
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if !found {
+		return 0, fmt.Errorf("未找到CPU使用率数据")
+	}
+
+	usage := int(100 - idle)
+	return usage, nil
+}
+
+// 获取主机内存使用率
+func getHostMemoryUsage() (MemoryStats, error) {
+	var stats MemoryStats
+
+	output, err := exec.Command("free", "-h").Output()
+	if err != nil {
+		return stats, fmt.Errorf("执行free命令失败: %v", err)
+	}
+
+	lines := strings.Split(string(output), "\n")
+	if len(lines) < 2 {
+		return stats, fmt.Errorf("解析free命令输出失败")
+	}
+
+	memLine := lines[1]
+	parts := strings.Fields(memLine)
+	if len(parts) < 7 {
+		return stats, fmt.Errorf("解析内存信息失败，格式不符合预期")
+	}
+
+	stats.Total = parts[1]
+	stats.Used = parts[2]
+	stats.Free = parts[3]
+	stats.Available = parts[6]
+
+	totalNum, _, err1 := parseHostMemorySize(parts[1])
+	usedNum, _, err2 := parseHostMemorySize(parts[2])
+
+	if err1 == nil && err2 == nil && totalNum > 0 {
+		stats.Usage = (usedNum * 100) / totalNum
+	}
+
+	return stats, nil
+}
+
+// 解析主机内存大小
+func parseHostMemorySize(sizeStr string) (int, string, error) {
+	if sizeStr == "0B" {
+		return 0, "B", nil
+	}
+
+	numStr := ""
+	unit := ""
+	for _, c := range sizeStr {
+		if (c >= '0' && c <= '9') || c == '.' {
+			numStr += string(c)
+		} else {
+			unit += string(c)
+		}
+	}
+
+	num, err := strconv.ParseFloat(numStr, 64)
+	if err != nil {
+		return 0, "", err
+	}
+
+	switch unit {
+	case "B":
+		return int(num / 1024 / 1024), unit, nil
+	case "Ki", "K":
+		return int(num / 1024), unit, nil
+	case "Mi", "M":
+		return int(num), unit, nil
+	case "Gi", "G":
+		return int(num * 1024), unit, nil
+	case "Ti", "T":
+		return int(num * 1024 * 1024), unit, nil
+	default:
+		return 0, "", fmt.Errorf("未知单位: %s", unit)
+	}
+}
+
+// 获取容器列表并关联统计数据和CPU限制
+func getContainers() ([]ContainerInfo, error) {
+	listOptions := types.ContainerListOptions{
+		All: true,
+	}
+
+	containers, err := dockerCli.ContainerList(ctx, listOptions)
+	if err != nil {
+		return nil, err
+	}
+
+	var result []ContainerInfo
+	runningCount := 0
+	stoppedCount := 0
+	abnormalCount := 0
+
+	// 先获取所有统计数据的ID和名称，便于匹配
+	statsMutex.Lock()
+	statsIDs := make([]string, 0, len(containerStats))
+	statsNames := make(map[string]string) // 名称到ID的映射
+	for id, stats := range containerStats {
+		statsIDs = append(statsIDs, id)
+		// 容器名称可能包含"/"前缀，统一处理
+		cleanName := strings.TrimPrefix(stats.Name, "/")
+		statsNames[cleanName] = id
+	}
+	statsMutex.Unlock()
+
+	for _, c := range containers {
+		inspect, err := dockerCli.ContainerInspect(ctx, c.ID)
+		if err != nil {
+			log.Printf("获取容器 %s 详情失败: %v", c.ID, err)
+			continue
+		}
+
+		standardStatus := getStandardStatus(inspect.State.Status)
+
+		switch standardStatus {
+		case "running":
+			runningCount++
+		case "exited", "dead":
+			stoppedCount++
+		default:
+			abnormalCount++
+		}
+
+		resources := ContainerResourceStats{
+			CPUUsage:    0,
+			CPULimit:    0,
+			CPUUsedPerc: 0,
+			MemoryUsage: 0,
+		}
+
+		// 获取容器CPU限制
+		cpuLimit, err := getContainerCPULimit(c.ID)
+		if err != nil {
+			log.Printf("获取容器 %s CPU限制失败: %v", c.ID[:12], err)
+		} else if cpuLimit > 0 {
+			resources.CPULimit = cpuLimit
+		}
+
+		// 容器信息中的名称（去除前缀）
+		containerName := strings.TrimPrefix(c.Names[0], "/")
+		containerShortID := truncateID(c.ID)
+		matchedID := ""
+
+		statsMutex.Lock()
+		// 1. 尝试短ID匹配（容器列表是短ID，统计数据是长ID）
+		for id := range containerStats {
+			if strings.HasPrefix(id, containerShortID) {
+				matchedID = id
+				break
+			}
+		}
+
+		// 2. 如果ID匹配失败，尝试用名称匹配
+		if matchedID == "" {
+			if id, exists := statsNames[containerName]; exists {
+				matchedID = id
+				log.Printf("容器 %s 名称匹配成功: %s", containerShortID, containerName)
+			}
+		}
+
+		// 3. 如果找到匹配项，提取统计数据
+		if matchedID != "" {
+			stats := containerStats[matchedID]
+			resources.CPUUsage = int(stats.CPUPercent + 0.5)
+			resources.MemoryUsage = int(stats.MemPercent + 0.5)
+			resources.MemoryUsed = stats.MemUsage
+			resources.MemoryLimit = stats.MemLimit
+
+			// 计算相对于CPU限制的使用率百分比
+			if cpuLimit > 0 {
+				resources.CPUUsedPerc = stats.CPUPercent / (cpuLimit * 100) * 100
+			}
+		} else {
+			// 详细的匹配失败日志
+			log.Printf("容器匹配失败 - ID: %s, 名称: %s, 可用统计ID: %v",
+				containerShortID, containerName, statsIDs)
+		}
+		statsMutex.Unlock()
+
+		var ports []string
+		for _, p := range c.Ports {
+			if p.PublicPort > 0 {
+				ports = append(ports, fmt.Sprintf("%d->%d/%s", p.PublicPort, p.PrivatePort, p.Type))
+			} else {
+				ports = append(ports, fmt.Sprintf("%d/%s", p.PrivatePort, p.Type))
+			}
+		}
+
+		restartCount := 0
+		if inspect.HostConfig != nil {
+			restartCount = inspect.HostConfig.RestartPolicy.MaximumRetryCount
+		}
+
+		details := ContainerDetails{
+			Image:        c.Image,
+			Created:      time.Unix(c.Created, 0).Format(time.RFC3339),
+			RestartCount: restartCount,
+			Ports:        strings.Join(ports, ", "),
+		}
+
+		if inspect.NetworkSettings != nil && inspect.NetworkSettings.IPAddress != "" {
+			details.IPAddress = inspect.NetworkSettings.IPAddress
+		}
+
+		lastChange := getLastChangeTime(inspect)
+
+		containerInfo := ContainerInfo{
+			ID:             containerShortID,
+			Name:           containerName,
+			Status:         c.Status,
+			StandardStatus: standardStatus,
+			LastChange:     lastChange,
+			Resources:      resources,
+			Details:        details,
+		}
+
+		result = append(result, containerInfo)
+	}
+
+	containerCounts.Running = runningCount
+	containerCounts.Stopped = stoppedCount
+	containerCounts.Abnormal = abnormalCount
+
+	return result, nil
+}
+
+// 获取容器最后变更时间
+func getLastChangeTime(inspect types.ContainerJSON) string {
+	createdAt, err := time.Parse(time.RFC3339Nano, inspect.Created)
+	if err != nil {
+		createdAt = time.Now()
+	}
+
+	startedAt, err1 := time.Parse(time.RFC3339Nano, inspect.State.StartedAt)
+	finishedAt, err2 := time.Parse(time.RFC3339Nano, inspect.State.FinishedAt)
+
+	lastChange := createdAt
+
+	if err1 == nil && !startedAt.IsZero() && startedAt.After(lastChange) {
+		lastChange = startedAt
+	}
+
+	if err2 == nil && !finishedAt.IsZero() && finishedAt.After(lastChange) {
+		lastChange = finishedAt
+	}
+
+	return lastChange.Format("2006-01-02 15:04:05")
+}
+
+// 缩短容器ID显示（取前12位）
+func truncateID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// 标准化容器状态
+func getStandardStatus(status string) string {
+	status = strings.ToLower(status)
+	switch {
+	case strings.Contains(status, "running"):
+		return "running"
+	case strings.Contains(status, "exited"):
+		return "exited"
+	case strings.Contains(status, "dead"):
+		return "dead"
+	case strings.Contains(status, "restarting"):
+		return "restarting"
+	case strings.Contains(status, "paused"):
+		return "paused"
+	case strings.Contains(status, "created"):
+		return "created"
+	case strings.Contains(status, "removing"):
+		return "removing"
+	default:
+		return "unknown"
+	}
+}
+
+// 监控容器状态变化
+func monitorContainers() {
+	filter := filters.NewArgs()
+	filter.Add("type", "container")
+
+	options := types.EventsOptions{
+		Filters: filter,
+	}
+
+	eventsChan, errChan := dockerCli.Events(ctx, options)
+
+	for {
+		select {
+		case event := <-eventsChan:
+			handleContainerEvent(event)
+		case err := <-errChan:
+			log.Printf("容器事件错误: %v", err)
+			time.Sleep(5 * time.Second)
+			eventsChan, errChan = dockerCli.Events(ctx, options)
+		}
+	}
+}
+
+// 处理容器事件
+func handleContainerEvent(event events.Message) {
+	container, err := dockerCli.ContainerInspect(ctx, event.ID)
+	if err != nil {
+		log.Printf("获取容器 %s 信息失败: %v", event.ID, err)
+		return
+	}
+
+	containerName := strings.TrimPrefix(container.Name, "/")
+	newStatus := getStandardStatus(event.Status)
+	oldStatus := getStandardStatus(container.State.Status)
+	containerShortID := truncateID(event.ID)
+	currentTime := time.Now().Format("2006-09-24 03:17:34")
+
+	// 当状态发生变化时发送通知
+	if oldStatus != newStatus {
+		// 检查是否可以发送通知（频率控制）
+		if canSendNotification(event.ID) {
+			// 发送飞书通知（使用goroutine避免阻塞事件处理）
+			go func() {
+				err := sendFeishuNotification(
+					containerName,
+					containerShortID,
+					getStandardStatusText(oldStatus),
+					container.State.Status,
+					getStandardStatusText(newStatus),
+					event.Status,
+					currentTime,
+				)
+				if err != nil {
+					log.Printf("发送飞书通知失败: %v", err)
+				}
+			}()
+		} else {
+			log.Printf("容器 %s 状态变化频繁，已限制通知频率，将在 %v 后可再次通知",
+				containerName, notificationInterval)
+		}
+
+		now := time.Now()
+		if isToday(now) {
+			change := ContainerStatusChange{
+				ContainerName: containerName,
+				OldStatus:     oldStatus,
+				NewStatus:     newStatus,
+				Time:          now.Format("2006-01-02 15:04:05"),
+				Timestamp:     now,
+			}
+
+			changeMutex.Lock()
+			todayChanges = append(todayChanges, change)
+			containerCounts.TodayChanges = len(todayChanges)
+			changeMutex.Unlock()
+		}
+	}
+
+	notification := Notification{
+		ContainerName: containerName,
+		Message:       fmt.Sprintf("容器状态变更为: %s", getStandardStatusText(newStatus)),
+		Time:          time.Now().Format("2006-01-02 15:04:05"),
+		Timestamp:     time.Now(),
+		Read:          false,
+	}
+
+	message := WebSocketMessage{
+		Type:         "notification",
+		Notification: &notification,
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("JSON序列化失败: %v", err)
+		return
+	}
+
+	broadcast <- data
+	updateContainers()
+}
+
+// 判断时间是否是今天
+func isToday(t time.Time) bool {
+	now := time.Now()
+	return t.Year() == now.Year() && t.Month() == now.Month() && t.Day() == now.Day()
+}
+
+// 获取标准状态文本 - 更新为新的中文描述映射
+func getStandardStatusText(status string) string {
+	switch status {
+	case "created":
+		return "已创建（未启动）"
+	case "running":
+		return "运行中"
+	case "restarting":
+		return "重启中"
+	case "exited":
+		return "已停止"
+	case "paused":
+		return "已暂停"
+	case "dead":
+		return "状态异常"
+	case "removing":
+		return "正在删除"
+	default:
+		return "未知状态"
+	}
+}
+
+// 定期更新容器和主机资源信息
+func periodicUpdate() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		updateContainerStats()
+		updateContainers()
+		updateHostResources()
+	}
+}
+
+// 解析docker stats输出
+func updateContainerStats() {
+	cmd := exec.Command("docker", "stats", "--all", "--no-stream", "--format",
+		"{{.ID}}|{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}")
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		log.Printf("执行docker stats命令失败: %v, 输出: %s", err, string(output))
+		return
+	}
+
+	log.Printf("docker stats原始输出:\n%s", string(output))
+
+	scanner := bufio.NewScanner(strings.NewReader(string(output)))
+	statsMutex.Lock()
+	defer statsMutex.Unlock()
+
+	tempStats := make(map[string]ContainerStats)
+	containerCount := 0
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+
+		parts := strings.Split(line, "|")
+		if len(parts) != 5 {
+			log.Printf("docker stats输出格式不符合预期 (需要5个字段，实际得到%d个): %s", len(parts), line)
+			continue
+		}
+
+		containerID := parts[0]
+		containerName := parts[1]
+		cpuPercentStr := parts[2]
+		memUsageStr := parts[3]
+		memPercentStr := parts[4]
+
+		cpuPercent, err := parsePercentage(cpuPercentStr)
+		if err != nil {
+			log.Printf("解析CPU百分比失败 '%s': %v", cpuPercentStr, err)
+			continue
+		}
+
+		// 获取并设置CPU限制
+		cpuLimit, err := getContainerCPULimit(containerID)
+		if err != nil {
+			log.Printf("获取容器 %s CPU限制失败: %v", containerID[:12], err)
+			cpuLimit = 0
+		}
+
+		memParts := strings.Split(memUsageStr, "/")
+		if len(memParts) != 2 {
+			log.Printf("解析内存使用失败 '%s': 格式不正确", memUsageStr)
+			continue
+		}
+		memUsage := strings.TrimSpace(memParts[0])
+		memLimit := strings.TrimSpace(memParts[1])
+
+		memPercent, err := parsePercentage(memPercentStr)
+		if err != nil {
+			log.Printf("解析内存百分比失败 '%s': %v", memPercentStr, err)
+			continue
+		}
+
+		tempStats[containerID] = ContainerStats{
+			CPUPercent: cpuPercent,
+			CPULimit:   cpuLimit,
+			MemUsage:   memUsage,
+			MemLimit:   memLimit,
+			MemPercent: memPercent,
+			Timestamp:  time.Now(),
+			Name:       containerName,
+		}
+
+		containerCount++
+	}
+
+	if err := scanner.Err(); err != nil {
+		log.Printf("解析docker stats输出失败: %v", err)
+		return
+	}
+
+	log.Printf("成功解析 %d 个容器的统计数据", containerCount)
+	containerStats = tempStats
+}
+
+// 解析百分比字符串
+func parsePercentage(percentStr string) (float64, error) {
+	cleanStr := strings.TrimSpace(strings.TrimSuffix(percentStr, "%"))
+	if cleanStr == "" {
+		return 0, fmt.Errorf("空的百分比字符串")
+	}
+
+	value, err := strconv.ParseFloat(cleanStr, 64)
+	if err != nil {
+		return 0, fmt.Errorf("转换失败: %v", err)
+	}
+
+	return value, nil
+}
+
+// 更新并广播容器信息
+func updateContainers() {
+	containers, err := getContainers()
+	if err != nil {
+		log.Printf("获取容器列表失败: %v", err)
+		return
+	}
+
+	changeMutex.Lock()
+	defer changeMutex.Unlock()
+
+	message := WebSocketMessage{
+		Type:            "status_update",
+		Containers:      containers,
+		ContainerCounts: containerCounts,
+		TodayChanges:    todayChanges,
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("JSON序列化失败: %v", err)
+		return
+	}
+
+	broadcast <- data
+}
+
+// 更新并广播主机资源信息
+func updateHostResources() {
+	resources, err := getHostResources()
+	if err != nil {
+		log.Printf("获取主机资源失败: %v", err)
+		return
+	}
+
+	message := WebSocketMessage{
+		Type:          "host_resources",
+		HostResources: resources,
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("JSON序列化失败: %v", err)
+		return
+	}
+
+	broadcast <- data
+}
+
+// WebSocket心跳检测
+func startWebSocketPing() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		clientsMutex.Lock()
+		currentClients := make([]*Client, 0, len(clients))
+		for client := range clients {
+			currentClients = append(currentClients, client)
+		}
+		clientsMutex.Unlock()
+
+		for _, client := range currentClients {
+			client.mu.Lock()
+			err := client.conn.WriteMessage(websocket.PingMessage, []byte{})
+			client.mu.Unlock()
+
+			if err != nil {
+				log.Printf("发送心跳包失败: %v", err)
+				clientsMutex.Lock()
+				delete(clients, client)
+				clientsMutex.Unlock()
+				client.conn.Close()
+			}
+		}
+	}
+}
+
+func main() {
+	if err := initDockerClient(); err != nil {
+		log.Fatalf("初始化Docker客户端失败: %v", err)
+	}
+	defer dockerCli.Close()
+
+	version, err := dockerCli.ServerVersion(ctx)
+	if err != nil {
+		log.Fatalf("无法连接到Docker服务器: %v", err)
+	}
+	log.Printf("成功连接到Docker服务器，版本: %s", version.Version)
+
+	// 初始化服务器监控
+	if err := initServerMonitoring("servers.json"); err != nil {
+		log.Printf("初始化服务器监控失败: %v", err)
+		// 非致命错误，继续启动程序
+	}
+
+	updateContainerStats()
+
+	http.HandleFunc("/ws", wsHandler)
+	fs := http.FileServer(http.Dir("./static"))
+	http.Handle("/", fs)
+
+	go handleMessages()
+	go monitorContainers()
+	go periodicUpdate()
+	go startWebSocketPing()
+
+	log.Println("服务器启动在 :9999")
+	log.Fatal(http.ListenAndServe(":9999", nil))
+}

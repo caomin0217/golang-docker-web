@@ -1,0 +1,3262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Golang平台</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#165DFF',
+                        success: '#00B42A',
+                        warning: '#FF7D00',
+                        danger: '#F53F3F',
+                        info: '#86909C',
+                        dark: '#1D2129',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .status-dot {
+                @apply inline-block w-2 h-2 rounded-full mr-1.5;
+            }
+            .card-shadow {
+                @apply shadow-md hover:shadow-lg transition-shadow duration-300;
+            }
+            .stat-card {
+                @apply bg-white rounded-lg p-4 card-shadow;
+            }
+            .container-row {
+                @apply grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 my-4;
+            }
+            .sidebar-item {
+                @apply flex items-center px-4 py-3 text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer;
+            }
+            .sidebar-item.active {
+                @apply bg-primary/10 text-primary border-r-4 border-primary;
+            }
+            .sidebar-subitem {
+                @apply flex items-center px-8 py-2 text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer text-sm;
+            }
+            .sidebar-subitem.active {
+                @apply text-primary font-medium;
+            }
+            .sidebar-subsubitem {
+                @apply flex items-center px-10 py-2 text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer text-sm;
+            }
+            .sidebar-subsubitem.active {
+                @apply text-primary font-medium;
+            }
+            .section-hidden {
+                @apply hidden;
+            }
+            .fade-in {
+                animation: fadeIn 0.3s ease-in-out;
+            }
+            @keyframes fadeIn {
+                from { opacity: 0; }
+                to { opacity: 1; }
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 text-dark flex h-screen overflow-hidden">
+    <!-- 左侧导航栏 -->
+    <aside class="bg-white shadow-sm w-64 border-r border-gray-200 flex-shrink-0 hidden md:block transition-all duration-300" id="sidebar">
+        <!-- 平台标题 -->
+        <div class="p-4 border-b border-gray-200 flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+                <i class="fa fa-cubes text-primary text-2xl"></i>
+                <h1 class="text-xl font-bold">Golang平台</h1>
+            </div>
+            <button id="collapse-sidebar" class="p-1 rounded hover:bg-gray-100 md:hidden">
+                <i class="fa fa-chevron-left text-gray-500"></i>
+            </button>
+        </div>
+        
+        <!-- 导航菜单 -->
+        <nav class="overflow-y-auto h-[calc(100%-61px)]">
+            <!-- Go-docker容器监控主菜单 -->
+            <div class="sidebar-item" id="docker-monitoring-parent">
+                <i class="fa fa-docker w-5 text-center mr-3"></i>
+                <span>Go-docker容器监控</span>
+                <i class="fa fa-chevron-down ml-auto text-xs transition-transform duration-300" id="docker-monitoring-icon"></i>
+            </div>
+            
+            <!-- Go-docker容器监控子菜单 -->
+            <div id="docker-monitoring-submenu" class="">
+                <div class="sidebar-subitem active" data-section="dashboard">
+                    <i class="fa fa-tachometer w-4 text-center mr-3"></i>
+                    <span>仪表盘</span>
+                </div>
+                <div class="sidebar-subitem" data-section="container-management">
+                    <i class="fa fa-server w-4 text-center mr-3"></i>
+                    <span>容器管理</span>
+                </div>
+                <div class="sidebar-subitem" data-section="history">
+                    <i class="fa fa-history w-4 text-center mr-3"></i>
+                    <span>历史记录</span>
+                </div>
+                <div class="sidebar-subitem" data-section="alerts">
+                    <i class="fa fa-bell w-4 text-center mr-3"></i>
+                    <span>告警设置</span>
+                    <span id="sidebar-notification-badge" class="ml-auto bg-danger text-white text-xs rounded-full w-5 h-5 flex items-center justify-center hidden">0</span>
+                </div>
+            </div>
+            
+            <!-- Golang程序监控主菜单 -->
+            <div class="sidebar-item" id="golang-monitoring-parent">
+                <i class="fa fa-code w-5 text-center mr-3"></i>
+                <span>Golang程序监控</span>
+                <i class="fa fa-chevron-down ml-auto text-xs transition-transform duration-300" id="golang-monitoring-icon"></i>
+            </div>
+            
+            <!-- Golang程序监控子菜单 -->
+            <div id="golang-monitoring-submenu" class="hidden">
+                <!-- 环境相关子菜单 -->
+                <div class="sidebar-subitem" id="golang-environments-parent">
+                    <i class="fa fa-cubes w-4 text-center mr-3"></i>
+                    <span>环境监控</span>
+                    <i class="fa fa-chevron-down ml-auto text-xs transition-transform duration-300" id="golang-environments-icon"></i>
+                </div>
+                <div id="golang-environments-submenu" class="hidden">
+                    <div class="sidebar-subsubitem" data-section="golang-dev">
+                        <i class="fa fa-code-fork w-4 text-center mr-3"></i>
+                        <span>开发环境 (Dev)</span>
+                    </div>
+                    <div class="sidebar-subsubitem" data-section="golang-pre">
+                        <i class="fa fa-code-fork w-4 text-center mr-3"></i>
+                        <span>预发布环境 (Pre)</span>
+                    </div>
+                    <div class="sidebar-subsubitem" data-section="golang-prod">
+                        <i class="fa fa-code-fork w-4 text-center mr-3"></i>
+                        <span>生产环境 (Prod)</span>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Go程序升级主菜单 -->
+            <div class="sidebar-item" id="golang-upgrade-parent">
+                <i class="fa fa-refresh w-5 text-center mr-3"></i>
+                <span>Go程序升级</span>
+                <i class="fa fa-chevron-down ml-auto text-xs transition-transform duration-300" id="golang-upgrade-icon"></i>
+            </div>
+            
+            <!-- Go程序升级子菜单 -->
+            <div id="golang-upgrade-submenu" class="hidden">
+                <div class="sidebar-subitem" data-section="golang-package">
+                    <i class="fa fa-cube w-4 text-center mr-3"></i>
+                    <span>程序打包</span>
+                </div>
+                <div class="sidebar-subitem" data-section="golang-deploy">
+                    <i class="fa fa-cloud-upload w-4 text-center mr-3"></i>
+                    <span>部署</span>
+                </div>
+                <div class="sidebar-subitem" data-section="golang-upgrade-history">
+                    <i class="fa fa-history w-4 text-center mr-3"></i>
+                    <span>历史升级记录</span>
+                </div>
+                <div class="sidebar-subitem" data-section="golang-version">
+                    <i class="fa fa-tags w-4 text-center mr-3"></i>
+                    <span>版本记录</span>
+                </div>
+            </div>
+        </nav>
+    </aside>
+
+    <!-- 移动端侧边栏遮罩 -->
+    <div id="sidebar-overlay" class="fixed inset-0 bg-black bg-opacity-50 z-40 hidden md:hidden"></div>
+
+    <!-- 主内容区 -->
+    <div class="flex-1 flex flex-col overflow-hidden">
+        <!-- 顶部工具栏 -->
+        <header class="bg-white shadow-sm sticky top-0 z-30">
+            <div class="container mx-auto px-4 py-3 flex justify-between items-center">
+                <button id="mobile-menu-btn" class="p-2 rounded hover:bg-gray-100 transition-colors md:hidden">
+                    <i class="fa fa-bars text-primary"></i>
+                </button>
+                <div class="hidden md:block"></div>
+                <div class="flex items-center space-x-4">
+                    <div class="hidden md:flex items-center text-sm text-gray-600">
+                        <span id="current-time"></span>
+                    </div>
+                    <button id="refresh-btn" class="p-2 rounded hover:bg-gray-100 transition-colors">
+                        <i class="fa fa-refresh text-primary"></i>
+                    </button>
+                    <button id="notifications-btn" class="p-2 rounded hover:bg-gray-100 transition-colors relative">
+                        <i class="fa fa-bell-o text-primary"></i>
+                        <span id="notification-count" class="absolute top-0 right-0 w-4 h-4 bg-danger text-white text-xs rounded-full flex items-center justify-center hidden"></span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- 通知面板 -->
+        <div id="notification-panel" class="fixed top-16 right-4 w-80 bg-white rounded-lg shadow-lg p-4 hidden z-50 max-h-[400px] overflow-y-auto">
+            <h3 class="font-semibold mb-2 flex justify-between">
+                <span>通知</span>
+                <button id="clear-notifications" class="text-xs text-primary">清空</button>
+            </h3>
+            <div id="notification-list" class="space-y-2">
+                <!-- 通知将在这里动态添加 -->
+                <div class="text-gray-500 text-sm text-center py-4">暂无通知</div>
+            </div>
+        </div>
+
+        <!-- 主内容滚动区域 -->
+        <main class="flex-1 overflow-y-auto p-4 md:p-6">
+            <!-- 仪表盘部分 - 包含主机资源概览 -->
+            <section id="dashboard-section">
+                <!-- 主机资源概览 -->
+                <section class="mb-8">
+                    <h2 class="text-lg font-semibold mb-4 flex items-center">
+                        <i class="fa fa-server text-primary mr-2"></i>主机资源概览
+                    </h2>
+                    <div class="container-row">
+                        <div class="stat-card">
+                            <div class="text-gray-500 text-sm mb-1">CPU使用率</div>
+                            <div class="flex items-end">
+                                <span id="host-cpu-usage" class="text-2xl font-bold">--</span>
+                                <span class="text-lg ml-1 mb-0.5">%</span>
+                            </div>
+                            <div class="w-full bg-gray-200 rounded-full h-2 mt-2">
+                                <div id="cpu-progress" class="bg-primary h-2 rounded-full" style="width: 0%"></div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="text-gray-500 text-sm mb-1">内存使用率</div>
+                            <div class="flex items-end">
+                                <span id="host-mem-usage" class="text-2xl font-bold">--</span>
+                                <span class="text-lg ml-1 mb-0.5">%</span>
+                            </div>
+                            <div class="w-full bg-gray-200 rounded-full h-2 mt-2">
+                                <div id="mem-progress" class="bg-success h-2 rounded-full" style="width: 0%"></div>
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="text-gray-500 text-sm mb-1">总内存</div>
+                            <div class="flex items-end">
+                                <span id="host-mem-total" class="text-2xl font-bold">--</span>
+                                <span class="text-lg ml-1 mb-0.5"></span>
+                            </div>
+                            <div class="text-sm text-gray-500 mt-2">已使用: <span id="host-mem-used">--</span> </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="text-gray-500 text-sm mb-1">可用内存</div>
+                            <div class="flex items-end">
+                                <span id="host-mem-available" class="text-2xl font-bold">--</span>
+                                <span class="text-lg ml-1 mb-0.5"></span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 容器统计 -->
+                <section class="mb-8">
+                    <h2 class="text-lg font-semibold mb-4 flex items-center">
+                        <i class="fa fa-bar-chart text-primary mr-2"></i>容器统计
+                    </h2>
+                    <div class="container-row">
+                        <div class="stat-card border-l-4 border-success">
+                            <div class="text-gray-500 text-sm mb-1">运行中容器</div>
+                            <div class="text-2xl font-bold" id="running-count">0</div>
+                        </div>
+                        <div class="stat-card border-l-4 border-info">
+                            <div class="text-gray-500 text-sm mb-1">已停止容器</div>
+                            <div class="text-2xl font-bold" id="stopped-count">0</div>
+                        </div>
+                        <div class="stat-card border-l-4 border-warning">
+                            <div class="text-gray-500 text-sm mb-1">异常状态容器</div>
+                            <div class="text-2xl font-bold" id="abnormal-count">0</div>
+                        </div>
+                        <div class="stat-card border-l-4 border-primary">
+                            <div class="text-gray-500 text-sm mb-1">今日状态变更</div>
+                            <div class="text-2xl font-bold" id="today-changes-count">0</div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 资源使用趋势图 -->
+                <section class="mb-8">
+                    <h2 class="text-lg font-semibold mb-4 flex items-center">
+                        <i class="fa fa-line-chart text-primary mr-2"></i>资源使用趋势
+                    </h2>
+                    <div class="bg-white rounded-lg shadow-sm p-4">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div>
+                                <h3 class="text-sm font-medium mb-3">CPU使用率趋势</h3>
+                                <div class="h-64">
+                                    <canvas id="cpu-chart"></canvas>
+                                </div>
+                            </div>
+                            <div>
+                                <h3 class="text-sm font-medium mb-3">内存使用率趋势</h3>
+                                <div class="h-64">
+                                    <canvas id="memory-chart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 最近活动容器 -->
+                <section>
+                    <h2 class="text-lg font-semibold mb-4 flex items-center">
+                        <i class="fa fa-clock-o text-primary mr-2"></i>最近活动容器
+                    </h2>
+                    <div class="bg-white rounded-lg shadow-sm overflow-hidden">
+                        <div class="overflow-x-auto">
+                            <table class="min-w-full divide-y divide-gray-200">
+                                <thead class="bg-gray-50">
+                                    <tr>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">容器名称</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状态</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPU使用率</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">内存使用率</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">最近活动</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="recent-containers-table-body" class="bg-white divide-y divide-gray-200">
+                                    <tr>
+                                        <td colspan="5" class="px-6 py-8 text-center text-gray-500">
+                                            <div class="flex flex-col items-center">
+                                                <i class="fa fa-spinner fa-spin text-primary text-2xl mb-2"></i>
+                                                <span>正在加载容器数据...</span>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            </section>
+
+            <!-- 容器管理部分 - 包含容器列表 -->
+            <section id="container-management-section" class="section-hidden">
+                <!-- 容器列表 -->
+                <section>
+                    <h2 class="text-lg font-semibold mb-4 flex items-center">
+                        <i class="fa fa-cubes text-primary mr-2"></i>容器列表
+                    </h2>
+                    <div class="bg-white rounded-lg shadow-sm overflow-hidden">
+                        <div class="flex flex-col md:flex-row justify-between items-start md:items-center p-4 border-b border-gray-200 gap-3">
+                            <div class="relative w-full md:w-auto">
+                                <i class="fa fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
+                                <input type="text" id="container-search" placeholder="搜索容器..." 
+                                    class="pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50 w-full md:w-64">
+                            </div>
+                            <div class="flex flex-wrap gap-2 w-full md:w-auto justify-start md:justify-end">
+                                <select id="status-filter" class="border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/50 min-w-[140px]">
+                                    <option value="all">所有状态</option>
+                                    <option value="running">运行中</option>
+                                    <option value="exited">已停止</option>
+                                    <option value="abnormal">异常状态</option>
+                                </select>
+                                <button id="refresh-containers" class="px-3 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 flex items-center">
+                                    <i class="fa fa-refresh mr-2 text-primary"></i>刷新
+                                </button>
+                            </div>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="min-w-full divide-y divide-gray-200">
+                                <thead class="bg-gray-50">
+                                    <tr>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">容器ID</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">名称</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状态</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPU使用率</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">内存使用率</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">内存使用</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">最后变更</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="containers-table-body" class="bg-white divide-y divide-gray-200">
+                                    <tr>
+                                        <td colspan="8" class="px-6 py-8 text-center text-gray-500">
+                                            <div class="flex flex-col items-center">
+                                                <i class="fa fa-spinner fa-spin text-primary text-2xl mb-2"></i>
+                                                <span>正在加载容器数据...</span>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="p-4 border-t border-gray-200 text-sm text-gray-500">
+                            总共 <span id="total-containers">0</span> 个容器
+                        </div>
+                    </div>
+                </section>
+            </section>
+
+            <!-- 历史记录部分 - 包含今日状态变更 -->
+            <section id="history-section" class="section-hidden">
+                <!-- 今日状态变更 -->
+                <section class="mb-8">
+                    <h2 class="text-lg font-semibold mb-4 flex items-center">
+                        <i class="fa fa-history text-primary mr-2"></i>容器状态变更历史
+                    </h2>
+                    <div class="bg-white rounded-lg shadow-sm overflow-hidden">
+                        <div class="p-4 border-b border-gray-200">
+                            <div class="flex flex-col md:flex-row gap-3">
+                                <div class="relative flex-grow md:max-w-xs">
+                                    <i class="fa fa-calendar absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
+                                    <input type="date" id="history-date" class="pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50 w-full">
+                                </div>
+                                <div class="flex-grow md:max-w-xs">
+                                    <select id="history-container-filter" class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/50">
+                                        <option value="all">所有容器</option>
+                                        <!-- 容器选项将动态添加 -->
+                                    </select>
+                                </div>
+                                <div class="flex items-end">
+                                    <button id="refresh-history" class="px-3 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 flex items-center">
+                                        <i class="fa fa-refresh mr-2 text-primary"></i>刷新
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="min-w-full divide-y divide-gray-200">
+                                <thead class="bg-gray-50">
+                                    <tr>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">容器名称</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">旧状态</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">新状态</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作人</th>
+                                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">时间</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="changes-table-body" class="bg-white divide-y divide-gray-200">
+                                    <tr>
+                                        <td colspan="5" class="px-6 py-4 text-center text-gray-500">暂无状态变更记录</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="p-4 border-t border-gray-200 text-sm text-gray-500">
+                            总共 <span id="total-changes">0</span> 条记录
+                        </div>
+                    </div>
+                </section>
+            </section>
+
+            <!-- 告警设置部分 -->
+            <section id="alerts-section" class="section-hidden">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-bell text-primary mr-2"></i>告警设置
+                </h2>
+                
+                <!-- 告警规则列表 -->
+                <div class="bg-white rounded-lg shadow-sm overflow-hidden mb-6">
+                    <div class="p-4 border-b border-gray-200 flex justify-between items-center">
+                        <h3 class="font-medium">告警规则</h3>
+                        <button id="add-alert-rule" class="px-3 py-1.5 bg-primary text-white rounded-lg text-sm hover:bg-primary/90 flex items-center">
+                            <i class="fa fa-plus mr-1"></i> 添加规则
+                        </button>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">规则名称</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">监控对象</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">监控指标</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">阈值</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状态</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="alert-rules-table-body" class="bg-white divide-y divide-gray-200">
+                                <tr>
+                                    <td colspan="6" class="px-6 py-8 text-center text-gray-500">
+                                        <div class="flex flex-col items-center">
+                                            <i class="fa fa-bell-o text-primary text-2xl mb-2"></i>
+                                            <span>暂无告警规则，请添加</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                
+                <!-- 通知方式设置 -->
+                <div class="bg-white rounded-lg shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-gray-200">
+                        <h3 class="font-medium">通知方式设置</h3>
+                    </div>
+                    <div class="p-6">
+                        <form id="notification-settings-form">
+                            <div class="space-y-4">
+                                <div class="flex items-center">
+                                    <input type="checkbox" id="notify-email" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded" checked>
+                                    <label for="notify-email" class="ml-2 block text-sm text-gray-700">邮件通知</label>
+                                </div>
+                                <div id="email-settings" class="pl-6 space-y-3">
+                                    <div>
+                                        <label for="email-address" class="block text-sm font-medium text-gray-700">邮箱地址</label>
+                                        <input type="email" id="email-address" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" value="admin@example.com">
+                                    </div>
+                                </div>
+                                
+                                <div class="flex items-center">
+                                    <input type="checkbox" id="notify-wechat" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded" checked>
+                                    <label for="notify-wechat" class="ml-2 block text-sm text-gray-700">微信通知</label>
+                                </div>
+                                
+                                <div class="flex items-center">
+                                    <input type="checkbox" id="notify-sms" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded">
+                                    <label for="notify-sms" class="ml-2 block text-sm text-gray-700">短信通知</label>
+                                </div>
+                                <div id="sms-settings" class="pl-6 space-y-3 hidden">
+                                    <div>
+                                        <label for="phone-number" class="block text-sm font-medium text-gray-700">手机号码</label>
+                                        <input type="tel" id="phone-number" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                                    </div>
+                                </div>
+                                
+                                <div class="pt-4 border-t border-gray-200">
+                                    <button type="submit" class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-primary hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary">
+                                        保存设置
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Golang程序监控相关部分 -->
+            <section id="golang-dev-section" class="section-hidden">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-code-fork text-primary mr-2"></i>开发环境 (Dev) 监控
+                </h2>
+                
+                <!-- 服务状态卡片 -->
+                <div class="container-row mb-6">
+                    <div class="stat-card border-l-4 border-success">
+                        <div class="text-gray-500 text-sm mb-1">运行中服务</div>
+                        <div class="text-2xl font-bold" id="dev-running-services">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-danger">
+                        <div class="text-gray-500 text-sm mb-1">异常服务</div>
+                        <div class="text-2xl font-bold" id="dev-error-services">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-warning">
+                        <div class="text-gray-500 text-sm mb-1">高CPU使用率</div>
+                        <div class="text-2xl font-bold" id="dev-high-cpu">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-primary">
+                        <div class="text-gray-500 text-sm mb-1">总服务数</div>
+                        <div class="text-2xl font-bold" id="dev-total-services">0</div>
+                    </div>
+                </div>
+                
+                <!-- 服务列表 -->
+                <div class="bg-white rounded-lg shadow-sm overflow-hidden mb-6">
+                    <div class="p-4 border-b border-gray-200">
+                        <h3 class="font-medium">Golang服务列表</h3>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">服务名称</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状态</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPU使用率</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">内存使用</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">版本</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">最后部署时间</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dev-services-table-body" class="bg-white divide-y divide-gray-200">
+                                <tr>
+                                    <td colspan="6" class="px-6 py-8 text-center text-gray-500">
+                                        <div class="flex flex-col items-center">
+                                            <i class="fa fa-code text-primary text-2xl mb-2"></i>
+                                            <span>正在加载开发环境服务数据...</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                
+                <!-- 性能指标图表 -->
+                <div class="bg-white rounded-lg shadow-sm p-4">
+                    <h3 class="font-medium mb-4">性能指标趋势</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h4 class="text-sm font-medium mb-3">API响应时间 (ms)</h4>
+                            <div class="h-64">
+                                <canvas id="dev-response-time-chart"></canvas>
+                            </div>
+                        </div>
+                        <div>
+                            <h4 class="text-sm font-medium mb-3">错误率 (%)</h4>
+                            <div class="h-64">
+                                <canvas id="dev-error-rate-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="golang-pre-section" class="section-hidden">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-code-fork text-primary mr-2"></i>预发布环境 (Pre) 监控
+                </h2>
+                
+                <!-- 服务状态卡片 -->
+                <div class="container-row mb-6">
+                    <div class="stat-card border-l-4 border-success">
+                        <div class="text-gray-500 text-sm mb-1">运行中服务</div>
+                        <div class="text-2xl font-bold" id="pre-running-services">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-danger">
+                        <div class="text-gray-500 text-sm mb-1">异常服务</div>
+                        <div class="text-2xl font-bold" id="pre-error-services">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-warning">
+                        <div class="text-gray-500 text-sm mb-1">高CPU使用率</div>
+                        <div class="text-2xl font-bold" id="pre-high-cpu">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-primary">
+                        <div class="text-gray-500 text-sm mb-1">总服务数</div>
+                        <div class="text-2xl font-bold" id="pre-total-services">0</div>
+                    </div>
+                </div>
+                
+                <!-- 服务列表 -->
+                <div class="bg-white rounded-lg shadow-sm overflow-hidden mb-6">
+                    <div class="p-4 border-b border-gray-200">
+                        <h3 class="font-medium">Golang服务列表</h3>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">服务名称</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状态</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPU使用率</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">内存使用</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">版本</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">最后部署时间</th>
+                                </tr>
+                            </thead>
+                            <tbody id="pre-services-table-body" class="bg-white divide-y divide-gray-200">
+                                <tr>
+                                    <td colspan="6" class="px-6 py-8 text-center text-gray-500">
+                                        <div class="flex flex-col items-center">
+                                            <i class="fa fa-code text-primary text-2xl mb-2"></i>
+                                            <span>正在加载预发布环境服务数据...</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                
+                <!-- 性能指标图表 -->
+                <div class="bg-white rounded-lg shadow-sm p-4">
+                    <h3 class="font-medium mb-4">性能指标趋势</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h4 class="text-sm font-medium mb-3">API响应时间 (ms)</h4>
+                            <div class="h-64">
+                                <canvas id="pre-response-time-chart"></canvas>
+                            </div>
+                        </div>
+                        <div>
+                            <h4 class="text-sm font-medium mb-3">错误率 (%)</h4>
+                            <div class="h-64">
+                                <canvas id="pre-error-rate-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="golang-prod-section" class="section-hidden">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-code-fork text-primary mr-2"></i>生产环境 (Prod) 监控
+                </h2>
+                
+                <!-- 服务状态卡片 -->
+                <div class="container-row mb-6">
+                    <div class="stat-card border-l-4 border-success">
+                        <div class="text-gray-500 text-sm mb-1">运行中服务</div>
+                        <div class="text-2xl font-bold" id="prod-running-services">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-danger">
+                        <div class="text-gray-500 text-sm mb-1">异常服务</div>
+                        <div class="text-2xl font-bold" id="prod-error-services">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-warning">
+                        <div class="text-gray-500 text-sm mb-1">高CPU使用率</div>
+                        <div class="text-2xl font-bold" id="prod-high-cpu">0</div>
+                    </div>
+                    <div class="stat-card border-l-4 border-primary">
+                        <div class="text-gray-500 text-sm mb-1">总服务数</div>
+                        <div class="text-2xl font-bold" id="prod-total-services">0</div>
+                    </div>
+                </div>
+                
+                <!-- 服务列表 -->
+                <div class="bg-white rounded-lg shadow-sm overflow-hidden mb-6">
+                    <div class="p-4 border-b border-gray-200">
+                        <h3 class="font-medium">Golang服务列表</h3>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">服务名称</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状态</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CPU使用率</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">内存使用</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">版本</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">最后部署时间</th>
+                                </tr>
+                            </thead>
+                            <tbody id="prod-services-table-body" class="bg-white divide-y divide-gray-200">
+                                <tr>
+                                    <td colspan="6" class="px-6 py-8 text-center text-gray-500">
+                                        <div class="flex flex-col items-center">
+                                            <i class="fa fa-code text-primary text-2xl mb-2"></i>
+                                            <span>正在加载生产环境服务数据...</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                
+                <!-- 性能指标图表 -->
+                <div class="bg-white rounded-lg shadow-sm p-4">
+                    <h3 class="font-medium mb-4">性能指标趋势</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <h4 class="text-sm font-medium mb-3">API响应时间 (ms)</h4>
+                            <div class="h-64">
+                                <canvas id="prod-response-time-chart"></canvas>
+                            </div>
+                        </div>
+                        <div>
+                            <h4 class="text-sm font-medium mb-3">错误率 (%)</h4>
+                            <div class="h-64">
+                                <canvas id="prod-error-rate-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Golang程序升级相关部分 -->
+            <section id="golang-package-section" class="section-hidden">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-cube text-primary mr-2"></i>程序打包
+                </h2>
+                <div class="bg-white rounded-lg shadow-sm p-6">
+                    <form id="package-form" class="space-y-6">
+                        <div>
+                            <label for="service-name" class="block text-sm font-medium text-gray-700">服务名称</label>
+                            <select id="service-name" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                                <option value="">请选择服务</option>
+                                <option value="api-gateway">API网关</option>
+                                <option value="user-service">用户服务</option>
+                                <option value="order-service">订单服务</option>
+                                <option value="payment-service">支付服务</option>
+                                <option value="inventory-service">库存服务</option>
+                            </select>
+                        </div>
+                        
+                        <div>
+                            <label for="git-repo" class="block text-sm font-medium text-gray-700">Git仓库地址</label>
+                            <input type="text" id="git-repo" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" placeholder="https://github.com/username/repo.git">
+                        </div>
+                        
+                        <div>
+                            <label for="git-branch" class="block text-sm font-medium text-gray-700">分支/标签</label>
+                            <input type="text" id="git-branch" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" value="main">
+                        </div>
+                        
+                        <div>
+                            <label for="build-command" class="block text-sm font-medium text-gray-700">构建命令</label>
+                            <input type="text" id="build-command" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" value="go build -o main main.go">
+                        </div>
+                        
+                        <div>
+                            <label for="package-version" class="block text-sm font-medium text-gray-700">版本号</label>
+                            <input type="text" id="package-version" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" placeholder="v1.0.0">
+                        </div>
+                        
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700">目标平台</label>
+                            <div class="mt-2 grid grid-cols-1 md:grid-cols-3 gap-3">
+                                <div class="flex items-center">
+                                    <input type="checkbox" id="platform-linux" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded" checked>
+                                    <label for="platform-linux" class="ml-2 block text-sm text-gray-700">Linux</label>
+                                </div>
+                                <div class="flex items-center">
+                                    <input type="checkbox" id="platform-windows" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded">
+                                    <label for="platform-windows" class="ml-2 block text-sm text-gray-700">Windows</label>
+                                </div>
+                                <div class="flex items-center">
+                                    <input type="checkbox" id="platform-darwin" class="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded">
+                                    <label for="platform-darwin" class="ml-2 block text-sm text-gray-700">macOS</label>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="pt-4 border-t border-gray-200">
+                            <button type="submit" id="start-packaging" class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-primary hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary">
+                                <i class="fa fa-cog mr-2"></i>开始打包
+                            </button>
+                        </div>
+                    </form>
+                    
+                    <!-- 打包进度 -->
+                    <div id="packaging-progress" class="mt-6 hidden">
+                        <div class="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                            <h3 class="font-medium mb-3 flex items-center">
+                                <i class="fa fa-spinner fa-spin text-primary mr-2"></i>
+                                正在打包 <span id="packaging-service-name">-</span>
+                            </h3>
+                            <div class="space-y-2">
+                                <div class="w-full bg-gray-200 rounded-full h-2">
+                                    <div id="package-progress-bar" class="bg-primary h-2 rounded-full" style="width: 0%"></div>
+                                </div>
+                                <div class="text-sm text-gray-600">
+                                    <span id="package-percentage">0%</span> - <span id="package-status">准备中...</span>
+                                </div>
+                            </div>
+                            <div class="mt-4 p-3 bg-gray-100 rounded text-sm text-gray-700 h-32 overflow-y-auto font-mono text-xs" id="package-log">
+                                <!-- 打包日志将在这里显示 -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="golang-deploy-section" class="section-hidden">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-cloud-upload text-primary mr-2"></i>部署
+                </h2>
+                <div class="bg-white rounded-lg shadow-sm p-6">
+                    <div class="mb-6">
+                        <label for="deploy-service" class="block text-sm font-medium text-gray-700">选择服务</label>
+                        <select id="deploy-service" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                            <option value="">请选择服务</option>
+                            <option value="api-gateway">API网关</option>
+                            <option value="user-service">用户服务</option>
+                            <option value="order-service">订单服务</option>
+                            <option value="payment-service">支付服务</option>
+                            <option value="inventory-service">库存服务</option>
+                        </select>
+                    </div>
+                    
+                    <div class="mb-6">
+                        <label for="deploy-environment" class="block text-sm font-medium text-gray-700">部署环境</label>
+                        <select id="deploy-environment" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                            <option value="dev">开发环境 (Dev)</option>
+                            <option value="pre">预发布环境 (Pre)</option>
+                            <option value="prod">生产环境 (Prod)</option>
+                        </select>
+                    </div>
+                    
+                    <div class="mb-6">
+                        <label for="deploy-version" class="block text-sm font-medium text-gray-700">选择版本</label>
+                        <select id="deploy-version" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                            <option value="">请先选择服务</option>
+                        </select>
+                    </div>
+                    
+                    <div class="mb-6">
+                        <label class="block text-sm font-medium text-gray-700">部署策略</label>
+                        <div class="mt-2 space-y-3">
+                            <div class="flex items-center">
+                                <input type="radio" name="deploy-strategy" id="strategy-direct" value="direct" class="h-4 w-4 text-primary focus:ring-primary border-gray-300" checked>
+                                <label for="strategy-direct" class="ml-2 block text-sm text-gray-700">直接部署 (停止旧版本，启动新版本)</label>
+                            </div>
+                            <div class="flex items-center">
+                                <input type="radio" name="deploy-strategy" id="strategy-blue-green" value="blue-green" class="h-4 w-4 text-primary focus:ring-primary border-gray-300">
+                                <label for="strategy-blue-green" class="ml-2 block text-sm text-gray-700">蓝绿部署 (新版本启动后再切换流量)</label>
+                            </div>
+                            <div class="flex items-center">
+                                <input type="radio" name="deploy-strategy" id="strategy-rolling" value="rolling" class="h-4 w-4 text-primary focus:ring-primary border-gray-300">
+                                <label for="strategy-rolling" class="ml-2 block text-sm text-gray-700">滚动部署 (逐步替换实例)</label>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="mb-6">
+                        <label for="deploy-notes" class="block text-sm font-medium text-gray-700">部署说明 (可选)</label>
+                        <textarea id="deploy-notes" rows="3" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" placeholder="请输入本次部署的说明信息..."></textarea>
+                    </div>
+                    
+                    <div class="pt-4 border-t border-gray-200">
+                        <button id="start-deployment" class="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-primary hover:bg-primary/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary">
+                            <i class="fa fa-rocket mr-2"></i>开始部署
+                        </button>
+                    </div>
+                    
+                    <!-- 部署进度 -->
+                    <div id="deployment-progress" class="mt-6 hidden">
+                        <div class="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                            <h3 class="font-medium mb-3 flex items-center">
+                                <i class="fa fa-spinner fa-spin text-primary mr-2"></i>
+                                正在部署 <span id="deployment-service-name">-</span> 到 <span id="deployment-environment-name">-</span>
+                            </h3>
+                            <div class="space-y-2">
+                                <div class="w-full bg-gray-200 rounded-full h-2">
+                                    <div id="deploy-progress-bar" class="bg-primary h-2 rounded-full" style="width: 0%"></div>
+                                </div>
+                                <div class="text-sm text-gray-600">
+                                    <span id="deploy-percentage">0%</span> - <span id="deploy-status">准备中...</span>
+                                </div>
+                            </div>
+                            <div class="mt-4 p-3 bg-gray-100 rounded text-sm text-gray-700 h-32 overflow-y-auto font-mono text-xs" id="deploy-log">
+                                <!-- 部署日志将在这里显示 -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="golang-upgrade-history-section" class="section-hidden">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-history text-primary mr-2"></i>历史升级记录
+                </h2>
+                <div class="bg-white rounded-lg shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-gray-200">
+                        <div class="flex flex-col md:flex-row gap-3">
+                            <div class="flex-grow md:max-w-xs">
+                                <select id="history-service-filter" class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/50">
+                                    <option value="all">所有服务</option>
+                                    <option value="api-gateway">API网关</option>
+                                    <option value="user-service">用户服务</option>
+                                    <option value="order-service">订单服务</option>
+                                    <option value="payment-service">支付服务</option>
+                                    <option value="inventory-service">库存服务</option>
+                                </select>
+                            </div>
+                            <div class="flex-grow md:max-w-xs">
+                                <select id="history-env-filter" class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/50">
+                                    <option value="all">所有环境</option>
+                                    <option value="dev">开发环境</option>
+                                    <option value="pre">预发布环境</option>
+                                    <option value="prod">生产环境</option>
+                                </select>
+                            </div>
+                            <div class="relative flex-grow md:max-w-xs">
+                                <i class="fa fa-calendar absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
+                                <input type="date" id="upgrade-history-date" class="pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50 w-full">
+                            </div>
+                            <div class="flex items-end">
+                                <button id="refresh-upgrade-history" class="px-3 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 flex items-center">
+                                    <i class="fa fa-refresh mr-2 text-primary"></i>刷新
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">服务名称</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">环境</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">旧版本</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">新版本</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">部署策略</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状态</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">部署时间</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作人</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">详情</th>
+                                </tr>
+                            </thead>
+                            <tbody id="upgrade-history-table-body" class="bg-white divide-y divide-gray-200">
+                                <tr>
+                                    <td colspan="9" class="px-6 py-8 text-center text-gray-500">
+                                        <div class="flex flex-col items-center">
+                                            <i class="fa fa-history text-primary text-2xl mb-2"></i>
+                                            <span>暂无升级记录</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="p-4 border-t border-gray-200 text-sm text-gray-500">
+                        总共 <span id="total-upgrades">0</span> 条记录
+                    </div>
+                </div>
+            </section>
+
+            <section id="golang-version-section" class="section-hidden">
+                <h2 class="text-lg font-semibold mb-4 flex items-center">
+                    <i class="fa fa-tags text-primary mr-2"></i>版本记录
+                </h2>
+                <div class="bg-white rounded-lg shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-gray-200">
+                        <div class="flex flex-col md:flex-row gap-3">
+                            <div class="flex-grow md:max-w-xs">
+                                <select id="version-service-filter" class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/50">
+                                    <option value="">请选择服务</option>
+                                    <option value="api-gateway">API网关</option>
+                                    <option value="user-service">用户服务</option>
+                                    <option value="order-service">订单服务</option>
+                                    <option value="payment-service">支付服务</option>
+                                    <option value="inventory-service">库存服务</option>
+                                </select>
+                            </div>
+                            <div class="flex items-end">
+                                <button id="refresh-versions" class="px-3 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 flex items-center">
+                                    <i class="fa fa-refresh mr-2 text-primary"></i>刷新
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">服务名称</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">版本号</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">打包时间</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Git Commit</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">打包状态</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">部署环境</th>
+                                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="versions-table-body" class="bg-white divide-y divide-gray-200">
+                                <tr>
+                                    <td colspan="7" class="px-6 py-8 text-center text-gray-500">
+                                        <div class="flex flex-col items-center">
+                                            <i class="fa fa-tags text-primary text-2xl mb-2"></i>
+                                            <span>请选择服务查看版本记录</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- 容器详情模态框 -->
+    <div id="container-modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
+            <div class="p-4 border-b border-gray-200 flex justify-between items-center">
+                <h3 class="text-lg font-semibold" id="modal-title">容器详情</h3>
+                <button id="close-modal" class="text-gray-500 hover:text-gray-700">
+                    <i class="fa fa-times"></i>
+                </button>
+            </div>
+            <div id="modal-content" class="p-6 overflow-y-auto flex-grow">
+                <!-- 容器详情将在这里动态加载 -->
+            </div>
+            <div class="p-4 border-t border-gray-200 flex justify-end space-x-3">
+                <button id="close-modal-btn" class="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">关闭</button>
+                <button id="container-action-btn" class="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90">操作</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 添加告警规则模态框 -->
+    <div id="add-alert-modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
+            <div class="p-4 border-b border-gray-200 flex justify-between items-center">
+                <h3 class="text-lg font-semibold">添加告警规则</h3>
+                <button id="close-alert-modal" class="text-gray-500 hover:text-gray-700">
+                    <i class="fa fa-times"></i>
+                </button>
+            </div>
+            <div class="p-6 overflow-y-auto flex-grow">
+                <form id="add-alert-form" class="space-y-4">
+                    <div>
+                        <label for="alert-name" class="block text-sm font-medium text-gray-700">规则名称</label>
+                        <input type="text" id="alert-name" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" placeholder="例如：高CPU使用率告警">
+                    </div>
+                    
+                    <div>
+                        <label for="alert-object" class="block text-sm font-medium text-gray-700">监控对象</label>
+                        <select id="alert-object" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                            <option value="all">所有容器</option>
+                            <option value="specific">特定容器</option>
+                        </select>
+                    </div>
+                    
+                    <div id="specific-container-selector" class="hidden">
+                        <label for="alert-container" class="block text-sm font-medium text-gray-700">选择容器</label>
+                        <select id="alert-container" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                            <!-- 容器选项将动态添加 -->
+                        </select>
+                    </div>
+                    
+                    <div>
+                        <label for="alert-metric" class="block text-sm font-medium text-gray-700">监控指标</label>
+                        <select id="alert-metric" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                            <option value="cpu">CPU使用率</option>
+                            <option value="memory">内存使用率</option>
+                            <option value="restart">频繁重启</option>
+                            <option value="status">状态异常</option>
+                        </select>
+                    </div>
+                    
+                    <div id="threshold-settings">
+                        <label for="alert-threshold" class="block text-sm font-medium text-gray-700">阈值</label>
+                        <div class="mt-1 flex items-center">
+                            <input type="number" id="alert-threshold" class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" min="0" max="100" value="80">
+                            <span class="ml-2 text-gray-500">%</span>
+                        </div>
+                    </div>
+                    
+                    <div>
+                        <label for="alert-duration" class="block text-sm font-medium text-gray-700">持续时间</label>
+                        <div class="mt-1 flex items-center">
+                            <input type="number" id="alert-duration" class="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm" min="1" value="5">
+                            <span class="ml-2 text-gray-500">分钟</span>
+                        </div>
+                    </div>
+                    
+                    <div>
+                        <label for="alert-level" class="block text-sm font-medium text-gray-700">告警级别</label>
+                        <select id="alert-level" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-primary focus:border-primary sm:text-sm">
+                            <option value="info">信息</option>
+                            <option value="warning">警告</option>
+                            <option value="critical" selected>严重</option>
+                        </select>
+                    </div>
+                </form>
+            </div>
+            <div class="p-4 border-t border-gray-200 flex justify-end space-x-3">
+                <button id="cancel-alert-btn" class="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">取消</button>
+                <button id="save-alert-btn" class="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90">保存规则</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 升级详情模态框 -->
+    <div id="upgrade-detail-modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
+            <div class="p-4 border-b border-gray-200 flex justify-between items-center">
+                <h3 class="text-lg font-semibold" id="upgrade-detail-title">升级详情</h3>
+                <button id="close-upgrade-modal" class="text-gray-500 hover:text-gray-700">
+                    <i class="fa fa-times"></i>
+                </button>
+            </div>
+            <div id="upgrade-detail-content" class="p-6 overflow-y-auto flex-grow">
+                <!-- 升级详情将在这里动态加载 -->
+            </div>
+            <div class="p-4 border-t border-gray-200 flex justify-end">
+                <button id="close-upgrade-btn" class="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 全局变量
+        let ws;
+        let containers = [];
+        let containerChanges = [];
+        let alertRules = [];
+        let unreadNotifications = 0;
+        let notifications = [];
+        let currentContainerId = null;
+        let sidebarCollapsed = false;
+        let dockerSubmenuOpen = true; // 默认展开Docker子菜单
+        let golangSubmenuOpen = false; // 默认折叠Golang子菜单
+        let golangEnvironmentsOpen = false; // 默认折叠环境子菜单
+        let golangUpgradeOpen = false; // 默认折叠升级子菜单
+        let currentSection = 'dashboard'; // 默认显示仪表盘
+        let cpuChart, memoryChart;
+        let devResponseTimeChart, devErrorRateChart;
+        let preResponseTimeChart, preErrorRateChart;
+        let prodResponseTimeChart, prodErrorRateChart;
+        let cpuData = [], memoryData = [], timeLabels = [];
+        let isPackaging = false;
+        let isDeploying = false;
+
+        // 初始化图表
+        function initCharts() {
+            // CPU和内存趋势图
+            const cpuCtx = document.getElementById('cpu-chart').getContext('2d');
+            const memoryCtx = document.getElementById('memory-chart').getContext('2d');
+            
+            cpuChart = new Chart(cpuCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'CPU使用率 (%)',
+                        data: [],
+                        borderColor: '#165DFF',
+                        backgroundColor: 'rgba(22, 93, 255, 0.1)',
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 100,
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                }
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+            
+            memoryChart = new Chart(memoryCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '内存使用率 (%)',
+                        data: [],
+                        borderColor: '#00B42A',
+                        backgroundColor: 'rgba(0, 180, 42, 0.1)',
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 100,
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                }
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+            
+            // 开发环境图表
+            const devRtCtx = document.getElementById('dev-response-time-chart').getContext('2d');
+            const devErCtx = document.getElementById('dev-error-rate-chart').getContext('2d');
+            
+            devResponseTimeChart = new Chart(devRtCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '响应时间 (ms)',
+                        data: [],
+                        borderColor: '#165DFF',
+                        backgroundColor: 'rgba(22, 93, 255, 0.1)',
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+            
+            devErrorRateChart = new Chart(devErCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '错误率 (%)',
+                        data: [],
+                        borderColor: '#F53F3F',
+                        backgroundColor: 'rgba(245, 63, 63, 0.1)',
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 100,
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                }
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+            
+            // 预发布环境图表
+            const preRtCtx = document.getElementById('pre-response-time-chart').getContext('2d');
+            const preErCtx = document.getElementById('pre-error-rate-chart').getContext('2d');
+            
+            preResponseTimeChart = new Chart(preRtCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '响应时间 (ms)',
+                        data: [],
+                        borderColor: '#165DFF',
+                        backgroundColor: 'rgba(22, 93, 255, 0.1)',
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+            
+            preErrorRateChart = new Chart(preErCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '错误率 (%)',
+                        data: [],
+                        borderColor: '#F53F3F',
+                        backgroundColor: 'rgba(245, 63, 63, 0.1)',
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 100,
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                }
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+            
+            // 生产环境图表
+            const prodRtCtx = document.getElementById('prod-response-time-chart').getContext('2d');
+            const prodErCtx = document.getElementById('prod-error-rate-chart').getContext('2d');
+            
+            prodResponseTimeChart = new Chart(prodRtCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '响应时间 (ms)',
+                        data: [],
+                        borderColor: '#165DFF',
+                        backgroundColor: 'rgba(22, 93, 255, 0.1)',
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+            
+            prodErrorRateChart = new Chart(prodErCtx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: '错误率 (%)',
+                        data: [],
+                        borderColor: '#F53F3F',
+                        backgroundColor: 'rgba(245, 63, 63, 0.1)',
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 100,
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                }
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+            
+            // 初始化环境数据
+            initEnvironmentData();
+        }
+
+        // 初始化环境数据
+        function initEnvironmentData() {
+            // 为演示目的，初始化一些环境数据
+            const timeLabels = [];
+            const now = new Date();
+            
+            // 生成过去30分钟的时间标签
+            for (let i = 30; i >= 0; i--) {
+                const time = new Date(now - i * 60000);
+                timeLabels.push(`${time.getHours()}:${time.getMinutes().toString().padStart(2, '0')}`);
+            }
+            
+            // 开发环境数据
+            const devResponseTimes = Array(31).fill().map(() => Math.floor(Math.random() * 200) + 50);
+            const devErrorRates = Array(31).fill().map(() => Math.floor(Math.random() * 5) + 0.1);
+            
+            devResponseTimeChart.data.labels = timeLabels;
+            devResponseTimeChart.data.datasets[0].data = devResponseTimes;
+            devResponseTimeChart.update();
+            
+            devErrorRateChart.data.labels = timeLabels;
+            devErrorRateChart.data.datasets[0].data = devErrorRates;
+            devErrorRateChart.update();
+            
+            // 预发布环境数据
+            const preResponseTimes = Array(31).fill().map(() => Math.floor(Math.random() * 150) + 30);
+            const preErrorRates = Array(31).fill().map(() => Math.floor(Math.random() * 3) + 0.05);
+            
+            preResponseTimeChart.data.labels = timeLabels;
+            preResponseTimeChart.data.datasets[0].data = preResponseTimes;
+            preResponseTimeChart.update();
+            
+            preErrorRateChart.data.labels = timeLabels;
+            preErrorRateChart.data.datasets[0].data = preErrorRates;
+            preErrorRateChart.update();
+            
+            // 生产环境数据
+            const prodResponseTimes = Array(31).fill().map(() => Math.floor(Math.random() * 100) + 20);
+            const prodErrorRates = Array(31).fill().map(() => Math.floor(Math.random() * 1) + 0.01);
+            
+            prodResponseTimeChart.data.labels = timeLabels;
+            prodResponseTimeChart.data.datasets[0].data = prodResponseTimes;
+            prodResponseTimeChart.update();
+            
+            prodErrorRateChart.data.labels = timeLabels;
+            prodErrorRateChart.data.datasets[0].data = prodErrorRates;
+            prodErrorRateChart.update();
+            
+            // 更新服务统计数据
+            document.getElementById('dev-running-services').textContent = '5';
+            document.getElementById('dev-error-services').textContent = '1';
+            document.getElementById('dev-high-cpu').textContent = '0';
+            document.getElementById('dev-total-services').textContent = '6';
+            
+            document.getElementById('pre-running-services').textContent = '4';
+            document.getElementById('pre-error-services').textContent = '0';
+            document.getElementById('pre-high-cpu').textContent = '1';
+            document.getElementById('pre-total-services').textContent = '4';
+            
+            document.getElementById('prod-running-services').textContent = '4';
+            document.getElementById('prod-error-services').textContent = '0';
+            document.getElementById('prod-high-cpu').textContent = '0';
+            document.getElementById('prod-total-services').textContent = '4';
+            
+            // 填充服务列表
+            populateServiceTables();
+        }
+
+        // 填充服务列表
+        function populateServiceTables() {
+            // 开发环境服务
+            const devServices = [
+                { name: "api-gateway", status: "running", cpu: "12.5%", memory: "245MB", version: "v1.2.3", deployTime: "2023-06-15 09:30" },
+                { name: "user-service", status: "running", cpu: "8.2%", memory: "189MB", version: "v1.1.0", deployTime: "2023-06-14 14:20" },
+                { name: "order-service", status: "error", cpu: "0%", memory: "0MB", version: "v2.0.1", deployTime: "2023-06-15 11:45" },
+                { name: "payment-service", status: "running", cpu: "5.7%", memory: "156MB", version: "v1.3.2", deployTime: "2023-06-13 16:10" },
+                { name: "inventory-service", status: "running", cpu: "3.1%", memory: "120MB", version: "v1.0.5", deployTime: "2023-06-12 10:05" },
+                { name: "notification-service", status: "running", cpu: "2.3%", memory: "98MB", version: "v1.0.2", deployTime: "2023-06-10 15:30" }
+            ];
+            
+            // 预发布环境服务
+            const preServices = [
+                { name: "api-gateway", status: "running", cpu: "15.8%", memory: "280MB", version: "v1.2.2", deployTime: "2023-06-14 10:15" },
+                { name: "user-service", status: "running", cpu: "9.3%", memory: "210MB", version: "v1.1.0", deployTime: "2023-06-13 09:45" },
+                { name: "order-service", status: "running", cpu: "85.2%", memory: "320MB", version: "v2.0.0", deployTime: "2023-06-14 16:20" },
+                { name: "payment-service", status: "running", cpu: "6.7%", memory: "175MB", version: "v1.3.1", deployTime: "2023-06-12 14:30" }
+            ];
+            
+            // 生产环境服务
+            const prodServices = [
+                { name: "api-gateway", status: "running", cpu: "10.2%", memory: "256MB", version: "v1.2.1", deployTime: "2023-06-10 08:30" },
+                { name: "user-service", status: "running", cpu: "7.5%", memory: "190MB", version: "v1.0.9", deployTime: "2023-06-08 11:15" },
+                { name: "order-service", status: "running", cpu: "12.3%", memory: "220MB", version: "v1.9.5", deployTime: "2023-06-09 15:40" },
+                { name: "payment-service", status: "running", cpu: "5.1%", memory: "160MB", version: "v1.3.0", deployTime: "2023-06-07 10:25" }
+            ];
+            
+            // 填充开发环境服务表
+            const devTableBody = document.getElementById('dev-services-table-body');
+            devTableBody.innerHTML = devServices.map(service => `
+                <tr class="hover:bg-gray-50 transition-colors">
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.name}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusClass(service.status)}">
+                            <span class="status-dot ${getStatusDotColor(service.status)}"></span>
+                            ${getStandardStatusText(service.status)}
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <div class="w-24 bg-gray-200 rounded-full h-1.5">
+                            <div class="${getUsageColorClass(parseFloat(service.cpu))} h-1.5 rounded-full" 
+                                 style="width: ${parseFloat(service.cpu)}%"></div>
+                        </div>
+                        <span class="ml-2">${service.cpu}</span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.memory}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.version}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${service.deployTime}</td>
+                </tr>
+            `).join('');
+            
+            // 填充预发布环境服务表
+            const preTableBody = document.getElementById('pre-services-table-body');
+            preTableBody.innerHTML = preServices.map(service => `
+                <tr class="hover:bg-gray-50 transition-colors">
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.name}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusClass(service.status)}">
+                            <span class="status-dot ${getStatusDotColor(service.status)}"></span>
+                            ${getStandardStatusText(service.status)}
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <div class="w-24 bg-gray-200 rounded-full h-1.5">
+                            <div class="${getUsageColorClass(parseFloat(service.cpu))} h-1.5 rounded-full" 
+                                 style="width: ${parseFloat(service.cpu)}%"></div>
+                        </div>
+                        <span class="ml-2">${service.cpu}</span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.memory}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.version}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${service.deployTime}</td>
+                </tr>
+            `).join('');
+            
+            // 填充生产环境服务表
+            const prodTableBody = document.getElementById('prod-services-table-body');
+            prodTableBody.innerHTML = prodServices.map(service => `
+                <tr class="hover:bg-gray-50 transition-colors">
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.name}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusClass(service.status)}">
+                            <span class="status-dot ${getStatusDotColor(service.status)}"></span>
+                            ${getStandardStatusText(service.status)}
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <div class="w-24 bg-gray-200 rounded-full h-1.5">
+                            <div class="${getUsageColorClass(parseFloat(service.cpu))} h-1.5 rounded-full" 
+                                 style="width: ${parseFloat(service.cpu)}%"></div>
+                        </div>
+                        <span class="ml-2">${service.cpu}</span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.memory}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${service.version}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${service.deployTime}</td>
+                </tr>
+            `).join('');
+        }
+
+        // 更新图表数据
+        function updateCharts(cpuUsage, memoryUsage) {
+            const now = new Date();
+            const timeStr = now.getHours() + ':' + (now.getMinutes() < 10 ? '0' + now.getMinutes() : now.getMinutes());
+            
+            // 限制数据点数量为30个
+            if (cpuData.length >= 30) {
+                cpuData.shift();
+                memoryData.shift();
+                timeLabels.shift();
+            }
+            
+            cpuData.push(cpuUsage);
+            memoryData.push(memoryUsage);
+            timeLabels.push(timeStr);
+            
+            // 更新CPU图表
+            cpuChart.data.labels = timeLabels;
+            cpuChart.data.datasets[0].data = cpuData;
+            cpuChart.update();
+            
+            // 更新内存图表
+            memoryChart.data.labels = timeLabels;
+            memoryChart.data.datasets[0].data = memoryData;
+            memoryChart.update();
+        }
+
+        // 初始化WebSocket连接
+        function initWebSocket() {
+            // 模拟WebSocket连接，实际使用时替换为真实的WebSocket地址
+            console.log('初始化WebSocket连接');
+            
+            // 这里使用模拟数据代替真实的WebSocket连接
+            simulateWebSocket();
+        }
+
+        // 模拟WebSocket连接和数据推送
+        function simulateWebSocket() {
+            // 初始数据推送
+            setTimeout(() => {
+                const initialData = generateInitialData();
+                handleMessage(initialData);
+                
+                // 定期推送更新数据
+                setInterval(() => {
+                    const updateData = generateUpdateData();
+                    handleMessage(updateData);
+                }, 5000);
+            }, 1000);
+        }
+
+        // 生成初始数据
+        function generateInitialData() {
+            // 生成随机容器数据
+            const containerCount = Math.floor(Math.random() * 5) + 3; // 3-8个容器
+            const containers = [];
+            
+            for (let i = 0; i < containerCount; i++) {
+                const statuses = ['running', 'running', 'running', 'exited', 'restarting'];
+                const status = statuses[Math.floor(Math.random() * statuses.length)];
+                
+                const cpuUsage = status === 'running' ? Math.floor(Math.random() * 80) + 5 : 0;
+                const memoryUsage = status === 'running' ? Math.floor(Math.random() * 70) + 10 : 0;
+                
+                containers.push({
+                    id: generateShortId(),
+                    name: `golang-service-${i+1}`,
+                    standardStatus: status,
+                    lastChange: new Date(Date.now() - Math.random() * 86400000).toLocaleString(),
+                    resources: {
+                        cpuUsage: cpuUsage,
+                        cpuLimit: Math.random() > 0.3 ? (Math.random() * 2 + 0.5).toFixed(1) : 0,
+                        cpuUsedPerc: cpuUsage > 0 && Math.random() > 0.5 ? (Math.random() * 120).toFixed(1) : 0,
+                        memoryUsage: memoryUsage,
+                        memoryUsed: `${(Math.random() * 1.5 + 0.1).toFixed(2)}GB`,
+                        memoryLimit: `${(Math.random() * 2 + 0.5).toFixed(2)}GB`
+                    },
+                    details: {
+                        image: `golang:1.${Math.floor(Math.random() * 10) + 16}-alpine`,
+                        created: new Date(Date.now() - Math.random() * 30 * 86400000).toLocaleString(),
+                        restartCount: Math.floor(Math.random() * 5),
+                        ports: i % 3 === 0 ? `0.0.0.0:${3000 + i}->8080/tcp` : '',
+                        ipAddress: `172.17.0.${i+2}`
+                    }
+                });
+            }
+            
+            // 生成主机资源数据
+            const cpuUsage = Math.floor(Math.random() * 60) + 10;
+            const memoryUsage = Math.floor(Math.random() * 70) + 10;
+            
+            // 生成今日变更记录
+            const changeCount = Math.floor(Math.random() * 5) + 1;
+            const todayChanges = [];
+            
+            for (let i = 0; i < changeCount; i++) {
+                const oldStatuses = ['running', 'exited', 'restarting'];
+                const newStatuses = ['running', 'exited', 'restarting'];
+                
+                const oldStatus = oldStatuses[Math.floor(Math.random() * oldStatuses.length)];
+                let newStatus = newStatuses[Math.floor(Math.random() * newStatuses.length)];
+                
+                // 确保新旧状态不同
+                while (newStatus === oldStatus) {
+                    newStatus = newStatuses[Math.floor(Math.random() * newStatuses.length)];
+                }
+                
+                todayChanges.push({
+                    containerName: containers[Math.floor(Math.random() * containers.length)].name,
+                    oldStatus: oldStatus,
+                    newStatus: newStatus,
+                    time: new Date(Date.now() - Math.random() * 3600000 * 12).toLocaleTimeString(),
+                    timestamp: Date.now() - Math.random() * 3600000 * 12,
+                    user: "system"
+                });
+            }
+            
+            // 生成容器统计
+            const runningCount = containers.filter(c => c.standardStatus === 'running').length;
+            const stoppedCount = containers.filter(c => c.standardStatus === 'exited' || c.standardStatus === 'dead').length;
+            const abnormalCount = containers.length - runningCount - stoppedCount;
+            
+            return {
+                type: 'full_state',
+                containers: containers,
+                hostResources: {
+                    cpu: {
+                        usage: cpuUsage
+                    },
+                    memory: {
+                        usage: memoryUsage,
+                        total: `${(Math.random() * 12 + 4).toFixed(1)}GB`,
+                        used: `${(Math.random() * 8 + 1).toFixed(1)}GB`,
+                        available: `${(Math.random() * 8 + 1).toFixed(1)}GB`
+                    }
+                },
+                containerCounts: {
+                    running: runningCount,
+                    stopped: stoppedCount,
+                    abnormal: abnormalCount,
+                    todayChanges: todayChanges.length
+                },
+                todayChanges: todayChanges
+            };
+        }
+
+        // 生成更新数据
+        function generateUpdateData() {
+            // 随机选择更新类型
+            const updateTypes = ['host_resources', 'status_update', 'notification'];
+            const updateType = updateTypes[Math.floor(Math.random() * updateTypes.length)];
+            
+            if (updateType === 'host_resources') {
+                // 生成主机资源更新
+                const cpuUsage = Math.max(5, Math.min(90, parseFloat(document.getElementById('host-cpu-usage').textContent) + (Math.random() * 10 - 5)));
+                const memoryUsage = Math.max(10, Math.min(90, parseFloat(document.getElementById('host-mem-usage').textContent) + (Math.random() * 8 - 4)));
+                
+                return {
+                    type: 'host_resources',
+                    hostResources: {
+                        cpu: {
+                            usage: Math.round(cpuUsage)
+                        },
+                        memory: {
+                            usage: Math.round(memoryUsage),
+                            total: document.getElementById('host-mem-total').textContent,
+                            used: document.getElementById('host-mem-used').textContent,
+                            available: document.getElementById('host-mem-available').textContent
+                        }
+                    }
+                };
+            } else if (updateType === 'status_update' && containers.length > 0) {
+                // 随机更新一个容器的状态
+                const containerIndex = Math.floor(Math.random() * containers.length);
+                const container = JSON.parse(JSON.stringify(containers[containerIndex]));
+                
+                // 50%概率只是更新资源使用情况，50%概率改变状态
+                if (Math.random() > 0.5) {
+                    const statuses = ['running', 'exited', 'restarting'];
+                    let newStatus = statuses[Math.floor(Math.random() * statuses.length)];
+                    
+                    // 确保状态不同
+                    while (newStatus === container.standardStatus) {
+                        newStatus = statuses[Math.floor(Math.random() * statuses.length)];
+                    }
+                    
+                    container.standardStatus = newStatus;
+                    container.lastChange = new Date().toLocaleString();
+                    
+                    // 如果状态变为非运行状态，资源使用清零
+                    if (newStatus !== 'running') {
+                        container.resources.cpuUsage = 0;
+                        container.resources.memoryUsage = 0;
+                    }
+                    
+                    // 生成状态变更记录
+                    const change = {
+                        containerName: container.name,
+                        oldStatus: containers[containerIndex].standardStatus,
+                        newStatus: newStatus,
+                        time: new Date().toLocaleTimeString(),
+                        timestamp: Date.now(),
+                        user: "system"
+                    };
+                    
+                    // 更新容器列表中的容器
+                    containers[containerIndex] = container;
+                    
+                    // 重新计算容器统计
+                    const runningCount = containers.filter(c => c.standardStatus === 'running').length;
+                    const stoppedCount = containers.filter(c => c.standardStatus === 'exited' || c.standardStatus === 'dead').length;
+                    const abnormalCount = containers.length - runningCount - stoppedCount;
+                    
+                    return {
+                        type: 'status_update',
+                        container: container,
+                        containerCounts: {
+                            running: runningCount,
+                            stopped: stoppedCount,
+                            abnormal: abnormalCount,
+                            todayChanges: containerChanges.length + 1
+                        },
+                        change: change
+                    };
+                } else if (container.standardStatus === 'running') {
+                    // 更新运行中容器的资源使用情况
+                    container.resources.cpuUsage = Math.max(0, Math.min(100, container.resources.cpuUsage + (Math.random() * 10 - 5)));
+                    container.resources.memoryUsage = Math.max(0, Math.min(100, container.resources.memoryUsage + (Math.random() * 8 - 4)));
+                    
+                    // 更新容器列表中的容器
+                    containers[containerIndex] = container;
+                    
+                    return {
+                        type: 'resource_update',
+                        container: container
+                    };
+                }
+            } else if (updateType === 'notification' && Math.random() > 0.7) {
+                // 随机生成通知
+                const notificationTypes = [
+                    { type: 'high_cpu', message: '容器CPU使用率过高', level: 'warning' },
+                    { type: 'high_memory', message: '容器内存使用率过高', level: 'warning' },
+                    { type: 'restart', message: '容器频繁重启', level: 'critical' },
+                    { type: 'stopped', message: '容器意外停止', level: 'critical' }
+                ];
+                
+                const notificationType = notificationTypes[Math.floor(Math.random() * notificationTypes.length)];
+                const container = containers[Math.floor(Math.random() * containers.length)];
+                
+                return {
+                    type: 'notification',
+                    notification: {
+                        id: Date.now(),
+                        type: notificationType.type,
+                        message: `${notificationType.message}: ${container.name}`,
+                        level: notificationType.level,
+                        time: new Date().toLocaleTimeString(),
+                        timestamp: Date.now()
+                    }
+                };
+            }
+            
+            // 默认返回主机资源更新
+            const cpuUsage = Math.max(5, Math.min(90, parseFloat(document.getElementById('host-cpu-usage').textContent) + (Math.random() * 10 - 5)));
+            const memoryUsage = Math.max(10, Math.min(90, parseFloat(document.getElementById('host-mem-usage').textContent) + (Math.random() * 8 - 4)));
+            
+            return {
+                type: 'host_resources',
+                hostResources: {
+                    cpu: {
+                        usage: Math.round(cpuUsage)
+                    },
+                    memory: {
+                        usage: Math.round(memoryUsage),
+                        total: document.getElementById('host-mem-total').textContent,
+                        used: document.getElementById('host-mem-used').textContent,
+                        available: document.getElementById('host-mem-available').textContent
+                    }
+                }
+            };
+        }
+
+        // 处理WebSocket消息
+        function handleMessage(data) {
+            if (data.type === 'full_state') {
+                // 处理完整状态数据
+                containers = data.containers;
+                containerChanges = data.todayChanges;
+                
+                // 更新主机资源
+                updateHostResources(data.hostResources);
+                
+                // 更新容器统计
+                updateContainerStats(data.containerCounts);
+                
+                // 更新容器列表
+                updateContainerTables();
+                
+                // 初始化图表数据
+                for (let i = 0; i < 5; i++) {
+                    updateCharts(
+                        Math.floor(Math.random() * 50) + 10,
+                        Math.floor(Math.random() * 60) + 20
+                    );
+                }
+                
+                // 填充历史记录
+                populateHistoryTable();
+                
+                // 填充容器选择器
+                populateContainerSelectors();
+            } else if (data.type === 'host_resources') {
+                // 处理主机资源更新
+                updateHostResources(data.hostResources);
+                
+                // 更新图表
+                updateCharts(
+                    data.hostResources.cpu.usage,
+                    data.hostResources.memory.usage
+                );
+            } else if (data.type === 'status_update') {
+                // 处理容器状态更新
+                updateContainerStats(data.containerCounts);
+                updateContainerTables();
+                
+                // 添加变更记录
+                containerChanges.unshift(data.change);
+                if (containerChanges.length > 20) containerChanges.pop();
+                populateHistoryTable();
+                
+                // 显示通知
+                addNotification({
+                    id: Date.now(),
+                    type: 'status_change',
+                    message: `容器 ${data.change.containerName} 状态从 ${getStandardStatusText(data.change.oldStatus)} 变为 ${getStandardStatusText(data.change.newStatus)}`,
+                    level: 'info',
+                    time: new Date().toLocaleTimeString(),
+                    timestamp: Date.now()
+                });
+            } else if (data.type === 'resource_update') {
+                // 处理容器资源更新
+                const index = containers.findIndex(c => c.id === data.container.id);
+                if (index !== -1) {
+                    containers[index] = data.container;
+                    updateContainerTables();
+                }
+            } else if (data.type === 'notification') {
+                // 处理通知
+                addNotification(data.notification);
+            }
+        }
+
+        // 更新主机资源显示
+        function updateHostResources(resources) {
+            // 更新CPU使用率
+            document.getElementById('host-cpu-usage').textContent = resources.cpu.usage;
+            document.getElementById('cpu-progress').style.width = `${resources.cpu.usage}%`;
+            
+            // 更新内存使用率
+            document.getElementById('host-mem-usage').textContent = resources.memory.usage;
+            document.getElementById('mem-progress').style.width = `${resources.memory.usage}%`;
+            
+            // 更新内存总量
+            document.getElementById('host-mem-total').textContent = resources.memory.total;
+            document.getElementById('host-mem-used').textContent = resources.memory.used;
+            document.getElementById('host-mem-available').textContent = resources.memory.available;
+        }
+
+        // 更新容器统计
+        function updateContainerStats(counts) {
+            document.getElementById('running-count').textContent = counts.running;
+            document.getElementById('stopped-count').textContent = counts.stopped;
+            document.getElementById('abnormal-count').textContent = counts.abnormal;
+            document.getElementById('today-changes-count').textContent = counts.todayChanges;
+            document.getElementById('total-containers').textContent = containers.length;
+        }
+
+        // 更新容器表格
+        function updateContainerTables() {
+            // 更新最近活动容器表格
+            const recentContainersTable = document.getElementById('recent-containers-table-body');
+            // 按最后变更时间排序，取前5个
+            const sortedContainers = [...containers].sort((a, b) => 
+                new Date(b.lastChange) - new Date(a.lastChange)
+            ).slice(0, 5);
+            
+            recentContainersTable.innerHTML = sortedContainers.map(container => `
+                <tr class="hover:bg-gray-50 transition-colors cursor-pointer" onclick="showContainerDetails('${container.id}')">
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <div class="text-sm font-medium">${container.name}</div>
+                        <div class="text-xs text-gray-500">${container.id.substring(0, 12)}</div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusClass(container.standardStatus)}">
+                            <span class="status-dot ${getStatusDotColor(container.standardStatus)}"></span>
+                            ${getStandardStatusText(container.standardStatus)}
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <div class="text-sm">${container.resources.cpuUsage}%</div>
+                        <div class="w-24 bg-gray-200 rounded-full h-1.5">
+                            <div class="${getUsageColorClass(container.resources.cpuUsage)} h-1.5 rounded-full" 
+                                 style="width: ${container.resources.cpuUsage}%"></div>
+                        </div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <div class="text-sm">${container.resources.memoryUsage}%</div>
+                        <div class="w-24 bg-gray-200 rounded-full h-1.5">
+                            <div class="${getUsageColorClass(container.resources.memoryUsage)} h-1.5 rounded-full" 
+                                 style="width: ${container.resources.memoryUsage}%"></div>
+                        </div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        ${container.lastChange}
+                    </td>
+                </tr>
+            `).join('');
+            
+            // 更新容器管理表格
+            const containersTable = document.getElementById('containers-table-body');
+            containersTable.innerHTML = containers.map(container => `
+                <tr class="hover:bg-gray-50 transition-colors">
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">${container.id.substring(0, 12)}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${container.name}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusClass(container.standardStatus)}">
+                            <span class="status-dot ${getStatusDotColor(container.standardStatus)}"></span>
+                            ${getStandardStatusText(container.standardStatus)}
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <div class="w-24 bg-gray-200 rounded-full h-1.5">
+                            <div class="${getUsageColorClass(container.resources.cpuUsage)} h-1.5 rounded-full" 
+                                 style="width: ${container.resources.cpuUsage}%"></div>
+                        </div>
+                        <span class="ml-2">${container.resources.cpuUsage}%</span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <div class="w-24 bg-gray-200 rounded-full h-1.5">
+                            <div class="${getUsageColorClass(container.resources.memoryUsage)} h-1.5 rounded-full" 
+                                 style="width: ${container.resources.memoryUsage}%"></div>
+                        </div>
+                        <span class="ml-2">${container.resources.memoryUsage}%</span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${container.resources.memoryUsed}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${container.lastChange}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                        <button onclick="showContainerDetails('${container.id}')" class="text-primary hover:text-primary/80 mr-3">详情</button>
+                        <button onclick="performContainerAction('${container.id}', '${container.standardStatus === 'running' ? 'stop' : 'start'}')" 
+                                class="${container.standardStatus === 'running' ? 'text-danger hover:text-danger/80' : 'text-success hover:text-success/80'}">
+                            ${container.standardStatus === 'running' ? '停止' : '启动'}
+                        </button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        // 填充历史记录表格
+        function populateHistoryTable() {
+            const tableBody = document.getElementById('changes-table-body');
+            
+            if (containerChanges.length === 0) {
+                tableBody.innerHTML = `
+                    <tr>
+                        <td colspan="5" class="px-6 py-4 text-center text-gray-500">暂无状态变更记录</td>
+                    </tr>
+                `;
+                document.getElementById('total-changes').textContent = '0';
+                return;
+            }
+            
+            // 按时间排序
+            const sortedChanges = [...containerChanges].sort((a, b) => b.timestamp - a.timestamp);
+            
+            tableBody.innerHTML = sortedChanges.map(change => `
+                <tr class="hover:bg-gray-50 transition-colors">
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${change.containerName}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusClass(change.oldStatus)}">
+                            <span class="status-dot ${getStatusDotColor(change.oldStatus)}"></span>
+                            ${getStandardStatusText(change.oldStatus)}
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusClass(change.newStatus)}">
+                            <span class="status-dot ${getStatusDotColor(change.newStatus)}"></span>
+                            ${getStandardStatusText(change.newStatus)}
+                        </span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">${change.user}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${change.time}</td>
+                </tr>
+            `).join('');
+            
+            document.getElementById('total-changes').textContent = containerChanges.length;
+            
+            // 填充容器过滤器
+            const containerFilter = document.getElementById('history-container-filter');
+            const containerNames = [...new Set(containerChanges.map(c => c.containerName))];
+            
+            let options = '<option value="all">所有容器</option>';
+            containerNames.forEach(name => {
+                options += `<option value="${name}">${name}</option>`;
+            });
+            
+            containerFilter.innerHTML = options;
+        }
+
+        // 填充容器选择器
+        function populateContainerSelectors() {
+            const containerSelector = document.getElementById('alert-container');
+            
+            if (containers.length === 0) {
+                containerSelector.innerHTML = '<option value="">无可用容器</option>';
+                return;
+            }
+            
+            let options = '<option value="">请选择容器</option>';
+            containers.forEach(container => {
+                options += `<option value="${container.id}">${container.name} (${container.id.substring(0, 8)})</option>`;
+            });
+            
+            containerSelector.innerHTML = options;
+        }
+
+        // 显示容器详情
+        function showContainerDetails(containerId) {
+            const container = containers.find(c => c.id === containerId);
+            if (!container) return;
+            
+            currentContainerId = containerId;
+            document.getElementById('modal-title').textContent = `容器详情: ${container.name}`;
+            
+            const actionBtn = document.getElementById('container-action-btn');
+            if (container.standardStatus === 'running') {
+                actionBtn.textContent = '停止容器';
+                actionBtn.className = 'px-4 py-2 bg-danger text-white rounded-lg hover:bg-danger/90';
+            } else {
+                actionBtn.textContent = '启动容器';
+                actionBtn.className = 'px-4 py-2 bg-success text-white rounded-lg hover:bg-success/90';
+            }
+            
+            // 填充容器详情
+            const modalContent = document.getElementById('modal-content');
+            modalContent.innerHTML = `
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div>
+                        <h4 class="text-sm font-medium text-gray-500 mb-3">基本信息</h4>
+                        <div class="space-y-3 text-sm">
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">容器ID:</span>
+                                <span class="font-mono break-all">${container.id}</span>
+                            </div>
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">名称:</span>
+                                <span>${container.name}</span>
+                            </div>
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">状态:</span>
+                                <span class="inline-flex items-center">
+                                    <span class="status-dot ${getStatusDotColor(container.standardStatus)}"></span>
+                                    ${getStandardStatusText(container.standardStatus)}
+                                </span>
+                            </div>
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">镜像:</span>
+                                <span>${container.details.image}</span>
+                            </div>
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">创建时间:</span>
+                                <span>${container.details.created}</span>
+                            </div>
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">最后变更:</span>
+                                <span>${container.lastChange}</span>
+                            </div>
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">重启次数:</span>
+                                <span>${container.details.restartCount}</span>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div>
+                        <h4 class="text-sm font-medium text-gray-500 mb-3">资源使用</h4>
+                        <div class="space-y-4 text-sm">
+                            <div>
+                                <div class="flex justify-between mb-1">
+                                    <span>CPU使用率</span>
+                                    <span>${container.resources.cpuUsage}%</span>
+                                </div>
+                                <div class="w-full bg-gray-200 rounded-full h-2">
+                                    <div class="${getUsageColorClass(container.resources.cpuUsage)} h-2 rounded-full" 
+                                         style="width: ${container.resources.cpuUsage}%"></div>
+                                </div>
+                                ${container.resources.cpuLimit > 0 ? `<div class="mt-1 text-xs text-gray-500">限制: ${container.resources.cpuLimit}核</div>` : ''}
+                            </div>
+                            
+                            <div>
+                                <div class="flex justify-between mb-1">
+                                    <span>内存使用率</span>
+                                    <span>${container.resources.memoryUsage}%</span>
+                                </div>
+                                <div class="w-full bg-gray-200 rounded-full h-2">
+                                    <div class="${getUsageColorClass(container.resources.memoryUsage)} h-2 rounded-full" 
+                                         style="width: ${container.resources.memoryUsage}%"></div>
+                                </div>
+                                <div class="mt-1 text-xs text-gray-500">
+                                    使用: ${container.resources.memoryUsed} / 限制: ${container.resources.memoryLimit}
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <h4 class="text-sm font-medium text-gray-500 mb-3 mt-6">网络信息</h4>
+                        <div class="space-y-3 text-sm">
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">IP地址:</span>
+                                <span>${container.details.ipAddress}</span>
+                            </div>
+                            ${container.details.ports ? `
+                            <div class="flex">
+                                <span class="w-24 text-gray-500">端口映射:</span>
+                                <span>${container.details.ports}</span>
+                            </div>
+                            ` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            // 显示模态框
+            document.getElementById('container-modal').classList.remove('hidden');
+        }
+
+        // 执行容器操作
+        function performContainerAction(containerId, action) {
+            const container = containers.find(c => c.id === containerId);
+            if (!container) return;
+            
+            // 模拟操作
+            const newStatus = action === 'start' ? 'running' : 'exited';
+            const oldStatus = container.standardStatus;
+            
+            // 更新容器状态
+            container.standardStatus = newStatus;
+            container.lastChange = new Date().toLocaleString();
+            
+            // 如果停止容器，资源使用清零
+            if (newStatus !== 'running') {
+                container.resources.cpuUsage = 0;
+                container.resources.memoryUsage = 0;
+            } else {
+                // 如果启动容器，设置初始资源使用
+                container.resources.cpuUsage = Math.floor(Math.random() * 30) + 5;
+                container.resources.memoryUsage = Math.floor(Math.random() * 40) + 10;
+            }
+            
+            // 更新容器表格
+            updateContainerTables();
+            
+            // 重新计算容器统计
+            const runningCount = containers.filter(c => c.standardStatus === 'running').length;
+            const stoppedCount = containers.filter(c => c.standardStatus === 'exited' || c.standardStatus === 'dead').length;
+            const abnormalCount = containers.length - runningCount - stoppedCount;
+            
+            updateContainerStats({
+                running: runningCount,
+                stopped: stoppedCount,
+                abnormal: abnormalCount,
+                todayChanges: containerChanges.length + 1
+            });
+            
+            // 添加变更记录
+            const change = {
+                containerName: container.name,
+                oldStatus: oldStatus,
+                newStatus: newStatus,
+                time: new Date().toLocaleTimeString(),
+                timestamp: Date.now(),
+                user: "admin"
+            };
+            
+            containerChanges.unshift(change);
+            if (containerChanges.length > 20) containerChanges.pop();
+            populateHistoryTable();
+            
+            // 显示通知
+            addNotification({
+                id: Date.now(),
+                type: 'status_change',
+                message: `容器 ${container.name} 已${action === 'start' ? '启动' : '停止'}`,
+                level: 'info',
+                time: new Date().toLocaleTimeString(),
+                timestamp: Date.now()
+            });
+            
+            // 如果在模态框中，更新按钮状态
+            if (currentContainerId === containerId && !document.getElementById('container-modal').classList.contains('hidden')) {
+                const actionBtn = document.getElementById('container-action-btn');
+                if (newStatus === 'running') {
+                    actionBtn.textContent = '停止容器';
+                    actionBtn.className = 'px-4 py-2 bg-danger text-white rounded-lg hover:bg-danger/90';
+                } else {
+                    actionBtn.textContent = '启动容器';
+                    actionBtn.className = 'px-4 py-2 bg-success text-white rounded-lg hover:bg-success/90';
+                }
+                
+                // 更新模态框中的状态信息
+                const statusElement = modalContent.querySelector('.inline-flex.items-center');
+                statusElement.innerHTML = `
+                    <span class="status-dot ${getStatusDotColor(newStatus)}"></span>
+                    ${getStandardStatusText(newStatus)}
+                `;
+            }
+        }
+
+        // 添加通知
+        function addNotification(notification) {
+            notifications.unshift(notification);
+            if (notifications.length > 10) notifications.pop();
+            
+            unreadNotifications++;
+            updateNotificationBadges();
+            renderNotifications();
+        }
+
+        // 更新通知徽章
+        function updateNotificationBadges() {
+            const countElement = document.getElementById('notification-count');
+            const sidebarBadge = document.getElementById('sidebar-notification-badge');
+            
+            if (unreadNotifications > 0) {
+                countElement.textContent = unreadNotifications;
+                countElement.classList.remove('hidden');
+                
+                sidebarBadge.textContent = unreadNotifications;
+                sidebarBadge.classList.remove('hidden');
+            } else {
+                countElement.classList.add('hidden');
+                sidebarBadge.classList.add('hidden');
+            }
+        }
+
+        // 渲染通知列表
+        function renderNotifications() {
+            const listElement = document.getElementById('notification-list');
+            
+            if (notifications.length === 0) {
+                listElement.innerHTML = '<div class="text-gray-500 text-sm text-center py-4">暂无通知</div>';
+                return;
+            }
+            
+            listElement.innerHTML = notifications.map(notification => `
+                <div class="p-3 rounded-lg ${notification.read ? 'bg-gray-50' : 'bg-primary/5'} border ${notification.read ? 'border-gray-100' : 'border-primary/20'}">
+                    <div class="flex justify-between items-start">
+                        <div class="flex items-start">
+                            <i class="fa ${getNotificationIcon(notification.type)} ${getNotificationColor(notification.level)} mt-0.5 mr-2"></i>
+                            <div>
+                                <div class="text-sm">${notification.message}</div>
+                                <div class="text-xs text-gray-500 mt-1">${notification.time}</div>
+                            </div>
+                        </div>
+                        ${!notification.read ? '<span class="status-dot bg-primary"></span>' : ''}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // 获取通知图标
+        function getNotificationIcon(type) {
+            switch (type) {
+                case 'high_cpu':
+                case 'high_memory':
+                    return 'fa-tachometer';
+                case 'restart':
+                case 'stopped':
+                    return 'fa-exclamation-triangle';
+                case 'status_change':
+                    return 'fa-refresh';
+                default:
+                    return 'fa-bell-o';
+            }
+        }
+
+        // 获取通知颜色
+        function getNotificationColor(level) {
+            switch (level) {
+                case 'info':
+                    return 'text-primary';
+                case 'warning':
+                    return 'text-warning';
+                case 'critical':
+                    return 'text-danger';
+                default:
+                    return 'text-gray-500';
+            }
+        }
+
+        // 获取状态类名
+        function getStatusClass(status) {
+            switch (status) {
+                case 'running':
+                    return 'bg-success/10 text-success';
+                case 'exited':
+                case 'dead':
+                    return 'bg-gray-100 text-gray-600';
+                case 'restarting':
+                    return 'bg-warning/10 text-warning';
+                default:
+                    return 'bg-info/10 text-info';
+            }
+        }
+
+        // 获取状态点颜色
+        function getStatusDotColor(status) {
+            switch (status) {
+                case 'running':
+                    return 'bg-success';
+                case 'exited':
+                case 'dead':
+                    return 'bg-gray-400';
+                case 'restarting':
+                    return 'bg-warning';
+                default:
+                    return 'bg-info';
+            }
+        }
+
+        // 获取标准状态文本
+        function getStandardStatusText(status) {
+            switch (status) {
+                case 'running':
+                    return '运行中';
+                case 'exited':
+                    return '已停止';
+                case 'dead':
+                    return '已终止';
+                case 'restarting':
+                    return '重启中';
+                default:
+                    return status;
+            }
+        }
+
+        // 获取使用率颜色类
+        function getUsageColorClass(usage) {
+            if (usage > 80) return 'bg-danger';
+            if (usage > 50) return 'bg-warning';
+            return 'bg-primary';
+        }
+
+        // 生成短ID
+        function generateShortId() {
+            const chars = 'abcdef0123456789';
+            let id = '';
+            for (let i = 0; i < 16; i++) {
+                id += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return id;
+        }
+
+        // 显示指定部分
+        function showSection(sectionId) {
+            // 隐藏所有部分
+            document.querySelectorAll('main > section').forEach(section => {
+                section.classList.add('section-hidden');
+            });
+            
+            // 显示选中部分
+            const targetSection = document.getElementById(`${sectionId}-section`);
+            if (targetSection) {
+                targetSection.classList.remove('section-hidden');
+                targetSection.classList.add('fade-in');
+                currentSection = sectionId;
+            }
+            
+            // 更新导航选中状态
+            document.querySelectorAll('.sidebar-item, .sidebar-subitem, .sidebar-subsubitem').forEach(item => {
+                item.classList.remove('active');
+            });
+            
+            document.querySelectorAll(`[data-section="${sectionId}"]`).forEach(item => {
+                item.classList.add('active');
+            });
+            
+            // 在移动设备上，切换部分后隐藏侧边栏
+            if (window.innerWidth < 768) {
+                document.getElementById('sidebar').classList.add('hidden');
+                document.getElementById('sidebar-overlay').classList.add('hidden');
+            }
+        }
+
+        // 初始化事件监听
+        function initEventListeners() {
+            // 侧边栏子菜单切换
+            document.getElementById('docker-monitoring-parent').addEventListener('click', () => {
+                dockerSubmenuOpen = !dockerSubmenuOpen;
+                document.getElementById('docker-monitoring-submenu').classList.toggle('hidden', !dockerSubmenuOpen);
+                document.getElementById('docker-monitoring-icon').classList.toggle('rotate-180', dockerSubmenuOpen);
+            });
+            
+            document.getElementById('golang-monitoring-parent').addEventListener('click', () => {
+                golangSubmenuOpen = !golangSubmenuOpen;
+                document.getElementById('golang-monitoring-submenu').classList.toggle('hidden', !golangSubmenuOpen);
+                document.getElementById('golang-monitoring-icon').classList.toggle('rotate-180', golangSubmenuOpen);
+            });
+            
+            document.getElementById('golang-environments-parent').addEventListener('click', () => {
+                golangEnvironmentsOpen = !golangEnvironmentsOpen;
+                document.getElementById('golang-environments-submenu').classList.toggle('hidden', !golangEnvironmentsOpen);
+                document.getElementById('golang-environments-icon').classList.toggle('rotate-180', golangEnvironmentsOpen);
+            });
+            
+            document.getElementById('golang-upgrade-parent').addEventListener('click', () => {
+                golangUpgradeOpen = !golangUpgradeOpen;
+                document.getElementById('golang-upgrade-submenu').classList.toggle('hidden', !golangUpgradeOpen);
+                document.getElementById('golang-upgrade-icon').classList.toggle('rotate-180', golangUpgradeOpen);
+            });
+            
+            // 导航项点击事件
+            document.querySelectorAll('[data-section]').forEach(item => {
+                item.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const sectionId = item.getAttribute('data-section');
+                    showSection(sectionId);
+                });
+            });
+            
+            // 移动端菜单按钮
+            document.getElementById('mobile-menu-btn').addEventListener('click', () => {
+                document.getElementById('sidebar').classList.toggle('hidden');
+                document.getElementById('sidebar-overlay').classList.toggle('hidden');
+            });
+            
+            // 侧边栏遮罩点击事件
+            document.getElementById('sidebar-overlay').addEventListener('click', () => {
+                document.getElementById('sidebar').classList.add('hidden');
+                document.getElementById('sidebar-overlay').classList.add('hidden');
+            });
+            
+            // 关闭侧边栏按钮
+            document.getElementById('collapse-sidebar').addEventListener('click', () => {
+                document.getElementById('sidebar').classList.add('hidden');
+                document.getElementById('sidebar-overlay').classList.add('hidden');
+            });
+            
+            // 通知按钮点击事件
+            document.getElementById('notifications-btn').addEventListener('click', (e) => {
+                e.stopPropagation();
+                document.getElementById('notification-panel').classList.toggle('hidden');
+                
+                // 标记所有通知为已读
+                if (unreadNotifications > 0) {
+                    notifications.forEach(notification => {
+                        notification.read = true;
+                    });
+                    unreadNotifications = 0;
+                    updateNotificationBadges();
+                    renderNotifications();
+                }
+            });
+            
+            // 点击页面其他地方关闭通知面板
+            document.addEventListener('click', (e) => {
+                const notificationPanel = document.getElementById('notification-panel');
+                const notificationsBtn = document.getElementById('notifications-btn');
+                
+                if (!notificationPanel.classList.contains('hidden') && 
+                    !notificationPanel.contains(e.target) && 
+                    !notificationsBtn.contains(e.target)) {
+                    notificationPanel.classList.add('hidden');
+                }
+            });
+            
+            // 清空通知按钮
+            document.getElementById('clear-notifications').addEventListener('click', () => {
+                notifications = [];
+                unreadNotifications = 0;
+                updateNotificationBadges();
+                renderNotifications();
+            });
+            
+            // 刷新按钮
+            document.getElementById('refresh-btn').addEventListener('click', () => {
+                // 显示刷新动画
+                const refreshIcon = document.getElementById('refresh-btn').querySelector('i');
+                refreshIcon.classList.add('fa-spin');
+                
+                // 模拟刷新
+                setTimeout(() => {
+                    const newData = generateInitialData();
+                    handleMessage(newData);
+                    refreshIcon.classList.remove('fa-spin');
+                }, 800);
+            });
+            
+            // 刷新容器按钮
+            document.getElementById('refresh-containers').addEventListener('click', () => {
+                // 显示刷新动画
+                const refreshIcon = document.getElementById('refresh-containers').querySelector('i');
+                refreshIcon.classList.add('fa-spin');
+                
+                // 模拟刷新
+                setTimeout(() => {
+                    containers = generateInitialData().containers;
+                    updateContainerTables();
+                    
+                    const runningCount = containers.filter(c => c.standardStatus === 'running').length;
+                    const stoppedCount = containers.filter(c => c.standardStatus === 'exited' || c.standardStatus === 'dead').length;
+                    const abnormalCount = containers.length - runningCount - stoppedCount;
+                    
+                    updateContainerStats({
+                        running: runningCount,
+                        stopped: stoppedCount,
+                        abnormal: abnormalCount,
+                        todayChanges: containerChanges.length
+                    });
+                    
+                    refreshIcon.classList.remove('fa-spin');
+                }, 800);
+            });
+            
+            // 刷新历史按钮
+            document.getElementById('refresh-history').addEventListener('click', () => {
+                // 显示刷新动画
+                const refreshIcon = document.getElementById('refresh-history').querySelector('i');
+                refreshIcon.classList.add('fa-spin');
+                
+                // 模拟刷新
+                setTimeout(() => {
+                    populateHistoryTable();
+                    refreshIcon.classList.remove('fa-spin');
+                }, 500);
+            });
+            
+            // 刷新升级历史按钮
+            document.getElementById('refresh-upgrade-history').addEventListener('click', () => {
+                // 显示刷新动画
+                const refreshIcon = document.getElementById('refresh-upgrade-history').querySelector('i');
+                refreshIcon.classList.add('fa-spin');
+                
+                // 模拟刷新
+                setTimeout(() => {
+                    refreshIcon.classList.remove('fa-spin');
+                }, 500);
+            });
+            
+            // 刷新版本按钮
+            document.getElementById('refresh-versions').addEventListener('click', () => {
+                // 显示刷新动画
+                const refreshIcon = document.getElementById('refresh-versions').querySelector('i');
+                refreshIcon.classList.add('fa-spin');
+                
+                // 模拟刷新
+                setTimeout(() => {
+                    refreshIcon.classList.remove('fa-spin');
+                }, 500);
+            });
+            
+            // 容器搜索
+            document.getElementById('container-search').addEventListener('input', (e) => {
+                const searchTerm = e.target.value.toLowerCase();
+                const rows = document.querySelectorAll('#containers-table-body tr');
+                
+                rows.forEach(row => {
+                    const text = row.textContent.toLowerCase();
+                    row.classList.toggle('hidden', !text.includes(searchTerm));
+                });
+            });
+            
+            // 状态筛选
+            document.getElementById('status-filter').addEventListener('change', (e) => {
+                const status = e.target.value;
+                const rows = document.querySelectorAll('#containers-table-body tr');
+                
+                rows.forEach(row => {
+                    const statusText = row.querySelector('td:nth-child(3)').textContent.toLowerCase();
+                    let shouldShow = true;
+                    
+                    if (status === 'running') {
+                        shouldShow = statusText.includes('运行中');
+                    } else if (status === 'exited') {
+                        shouldShow = statusText.includes('已停止') || statusText.includes('已终止');
+                    } else if (status === 'abnormal') {
+                        shouldShow = statusText.includes('重启中');
+                    }
+                    
+                    row.classList.toggle('hidden', !shouldShow);
+                });
+            });
+            
+            // 容器模态框关闭按钮
+            document.getElementById('close-modal').addEventListener('click', () => {
+                document.getElementById('container-modal').classList.add('hidden');
+            });
+            
+            document.getElementById('close-modal-btn').addEventListener('click', () => {
+                document.getElementById('container-modal').classList.add('hidden');
+            });
+            
+            // 容器操作按钮
+            document.getElementById('container-action-btn').addEventListener('click', () => {
+                if (!currentContainerId) return;
+                
+                const container = containers.find(c => c.id === currentContainerId);
+                if (!container) return;
+                
+                const action = container.standardStatus === 'running' ? 'stop' : 'start';
+                performContainerAction(currentContainerId, action);
+                document.getElementById('container-modal').classList.add('hidden');
+            });
+            
+            // 添加告警规则按钮
+            document.getElementById('add-alert-rule').addEventListener('click', () => {
+                document.getElementById('add-alert-modal').classList.remove('hidden');
+            });
+            
+            // 关闭告警规则模态框
+            document.getElementById('close-alert-modal').addEventListener('click', () => {
+                document.getElementById('add-alert-modal').classList.add('hidden');
+            });
+            
+            document.getElementById('cancel-alert-btn').addEventListener('click', () => {
+                document.getElementById('add-alert-modal').classList.add('hidden');
+            });
+            
+            // 监控对象选择变化
+            document.getElementById('alert-object').addEventListener('change', (e) => {
+                if (e.target.value === 'specific') {
+                    document.getElementById('specific-container-selector').classList.remove('hidden');
+                } else {
+                    document.getElementById('specific-container-selector').classList.add('hidden');
+                }
+            });
+            
+            // 监控指标选择变化
+            document.getElementById('alert-metric').addEventListener('change', (e) => {
+                const thresholdSettings = document.getElementById('threshold-settings');
+                
+                if (e.target.value === 'cpu' || e.target.value === 'memory') {
+                    thresholdSettings.classList.remove('hidden');
+                } else {
+                    thresholdSettings.classList.add('hidden');
+                }
+            });
+            
+            // 保存告警规则
+            document.getElementById('save-alert-btn').addEventListener('click', () => {
+                const ruleName = document.getElementById('alert-name').value;
+                const alertObject = document.getElementById('alert-object').value;
+                const alertMetric = document.getElementById('alert-metric').value;
+                
+                if (!ruleName) {
+                    alert('请输入规则名称');
+                    return;
+                }
+                
+                // 创建新规则
+                const newRule = {
+                    id: Date.now(),
+                    name: ruleName,
+                    object: alertObject,
+                    containerId: alertObject === 'specific' ? document.getElementById('alert-container').value : null,
+                    metric: alertMetric,
+                    threshold: document.getElementById('alert-threshold').value,
+                    duration: document.getElementById('alert-duration').value,
+                    level: document.getElementById('alert-level').value,
+                    enabled: true
+                };
+                
+                alertRules.push(newRule);
+                renderAlertRules();
+                
+                // 关闭模态框并重置表单
+                document.getElementById('add-alert-modal').classList.add('hidden');
+                document.getElementById('add-alert-form').reset();
+                document.getElementById('specific-container-selector').classList.add('hidden');
+                document.getElementById('threshold-settings').classList.remove('hidden');
+                
+                // 显示成功通知
+                addNotification({
+                    id: Date.now() + 1,
+                    type: 'alert_rule',
+                    message: `告警规则 "${ruleName}" 创建成功`,
+                    level: 'info',
+                    time: new Date().toLocaleTimeString(),
+                    timestamp: Date.now()
+                });
+            });
+            
+            // 渲染告警规则
+            function renderAlertRules() {
+                const tableBody = document.getElementById('alert-rules-table-body');
+                
+                if (alertRules.length === 0) {
+                    tableBody.innerHTML = `
+                        <tr>
+                            <td colspan="6" class="px-6 py-8 text-center text-gray-500">
+                                <div class="flex flex-col items-center">
+                                    <i class="fa fa-bell-o text-primary text-2xl mb-2"></i>
+                                    <span>暂无告警规则，请添加</span>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                    return;
+                }
+                
+                tableBody.innerHTML = alertRules.map(rule => `
+                    <tr class="hover:bg-gray-50 transition-colors">
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">${rule.name}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                            ${rule.object === 'all' ? '所有容器' : 
+                              containers.find(c => c.id === rule.containerId)?.name || '未知容器'}
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                            ${rule.metric === 'cpu' ? 'CPU使用率' : 
+                              rule.metric === 'memory' ? '内存使用率' :
+                              rule.metric === 'restart' ? '频繁重启' : '状态异常'}
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                            ${rule.metric === 'cpu' || rule.metric === 'memory' ? 
+                              `${rule.threshold}% 持续 ${rule.duration} 分钟` : 
+                              `持续 ${rule.duration} 分钟`}
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${rule.enabled ? 'bg-success/10 text-success' : 'bg-gray-100 text-gray-600'}">
+                                <span class="status-dot ${rule.enabled ? 'bg-success' : 'bg-gray-400'}"></span>
+                                ${rule.enabled ? '启用' : '禁用'}
+                            </span>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                            <button onclick="toggleAlertRule(${rule.id})" class="text-primary hover:text-primary/80 mr-3">
+                                ${rule.enabled ? '禁用' : '启用'}
+                            </button>
+                            <button onclick="deleteAlertRule(${rule.id})" class="text-danger hover:text-danger/80">删除</button>
+                        </td>
+                    </tr>
+                `).join('');
+            }
+            
+            // 切换告警规则状态
+            window.toggleAlertRule = function(ruleId) {
+                const rule = alertRules.find(r => r.id === ruleId);
+                if (rule) {
+                    rule.enabled = !rule.enabled;
+                    renderAlertRules();
+                    
+                    addNotification({
+                        id: Date.now() + 2,
+                        type: 'alert_rule',
+                        message: `告警规则 "${rule.name}" 已${rule.enabled ? '启用' : '禁用'}`,
+                        level: 'info',
+                        time: new Date().toLocaleTimeString(),
+                        timestamp: Date.now()
+                    });
+                }
+            };
+            
+            // 删除告警规则
+            window.deleteAlertRule = function(ruleId) {
+                const ruleIndex = alertRules.findIndex(r => r.id === ruleId);
+                if (ruleIndex !== -1) {
+                    const ruleName = alertRules[ruleIndex].name;
+                    alertRules.splice(ruleIndex, 1);
+                    renderAlertRules();
+                    
+                    addNotification({
+                        id: Date.now() + 3,
+                        type: 'alert_rule',
+                        message: `告警规则 "${ruleName}" 已删除`,
+                        level: 'info',
+                        time: new Date().toLocaleTimeString(),
+                        timestamp: Date.now()
+                    });
+                }
+            };
+            
+            // 通知方式设置表单提交
+            document.getElementById('notification-settings-form').addEventListener('submit', (e) => {
+                e.preventDefault();
+                
+                // 显示成功通知
+                addNotification({
+                    id: Date.now() + 4,
+                    type: 'settings',
+                    message: '通知设置已保存',
+                    level: 'info',
+                    time: new Date().toLocaleTimeString(),
+                    timestamp: Date.now()
+                });
+            });
+            
+            // 短信通知复选框变化
+            document.getElementById('notify-sms').addEventListener('change', (e) => {
+                document.getElementById('sms-settings').classList.toggle('hidden', !e.target.checked);
+            });
+            
+            // 开始打包按钮
+            document.getElementById('start-packaging').addEventListener('click', (e) => {
+                e.preventDefault();
+                
+                const serviceName = document.getElementById('service-name').value;
+                const gitRepo = document.getElementById('git-repo').value;
+                const version = document.getElementById('package-version').value;
+                
+                if (!serviceName || !gitRepo || !version) {
+                    alert('请填写服务名称、Git仓库地址和版本号');
+                    return;
+                }
+                
+                if (isPackaging) return;
+                
+                isPackaging = true;
+                document.getElementById('packaging-progress').classList.remove('hidden');
+                document.getElementById('packaging-service-name').textContent = serviceName;
+                document.getElementById('package-log').textContent = '';
+                
+                let progress = 0;
+                const logElement = document.getElementById('package-log');
+                
+                // 模拟打包过程
+                const progressInterval = setInterval(() => {
+                    progress += Math.floor(Math.random() * 10) + 1;
+                    if (progress > 100) progress = 100;
+                    
+                    document.getElementById('package-progress-bar').style.width = `${progress}%`;
+                    document.getElementById('package-percentage').textContent = `${progress}%`;
+                    
+                    // 添加日志
+                    let logMessage = '';
+                    if (progress <= 20) {
+                        document.getElementById('package-status').textContent = '拉取代码';
+                        logMessage = `克隆仓库: ${gitRepo} 分支: ${document.getElementById('git-branch').value}\n`;
+                    } else if (progress <= 40) {
+                        document.getElementById('package-status').textContent = '安装依赖';
+                        logMessage = "下载并安装依赖包...\n";
+                    } else if (progress <= 70) {
+                        document.getElementById('package-status').textContent = '编译代码';
+                        logMessage = `执行构建命令: ${document.getElementById('build-command').value}\n`;
+                    } else if (progress <= 90) {
+                        document.getElementById('package-status').textContent = '打包文件';
+                        logMessage = `创建版本包: ${serviceName}-${version}.tar.gz\n`;
+                    } else {
+                        document.getElementById('package-status').textContent = '完成';
+                        logMessage = "打包完成，准备发布...\n";
+                        
+                        clearInterval(progressInterval);
+                        setTimeout(() => {
+                            isPackaging = false;
+                            
+                            // 显示成功通知
+                            addNotification({
+                                id: Date.now() + 5,
+                                type: 'packaging',
+                                message: `服务 ${serviceName} 打包成功 (版本: ${version})`,
+                                level: 'info',
+                                time: new Date().toLocaleTimeString(),
+                                timestamp: Date.now()
+                            });
+                        }, 1000);
+                    }
+                    
+                    if (logMessage) {
+                        logElement.textContent += `[${new Date().toLocaleTimeString()}] ${logMessage}`;
+                        logElement.scrollTop = logElement.scrollHeight;
+                    }
+                }, 800);
+            });
+            
+            // 服务选择变化
+            document.getElementById('deploy-service').addEventListener('change', (e) => {
+                const service = e.target.value;
+                const versionSelect = document.getElementById('deploy-version');
+                
+                if (!service) {
+                    versionSelect.innerHTML = '<option value="">请先选择服务</option>';
+                    return;
+                }
+                
+                // 模拟版本数据
+                versionSelect.innerHTML = `
+                    <option value="">请选择版本</option>
+                    <option value="${service}-v1.2.3">v1.2.3</option>
+                    <option value="${service}-v1.2.2">v1.2.2</option>
+                    <option value="${service}-v1.2.1">v1.2.1</option>
+                    <option value="${service}-v1.2.0">v1.2.0</option>
+                `;
+            });
+            
+            // 开始部署按钮
+            document.getElementById('start-deployment').addEventListener('click', () => {
+                const service = document.getElementById('deploy-service').value;
+                const environment = document.getElementById('deploy-environment').value;
+                const version = document.getElementById('deploy-version').value;
+                
+                if (!service || !version) {
+                    alert('请选择服务和版本');
+                    return;
+                }
+                
+                if (isDeploying) return;
+                
+                isDeploying = true;
+                document.getElementById('deployment-progress').classList.remove('hidden');
+                document.getElementById('deployment-service-name').textContent = service;
+                document.getElementById('deployment-environment-name').textContent = 
+                    environment === 'dev' ? '开发环境' : 
+                    environment === 'pre' ? '预发布环境' : '生产环境';
+                document.getElementById('deploy-log').textContent = '';
+                
+                let progress = 0;
+                const logElement = document.getElementById('deploy-log');
+                const strategy = document.querySelector('input[name="deploy-strategy"]:checked').value;
+                
+                // 模拟部署过程
+                const progressInterval = setInterval(() => {
+                    progress += Math.floor(Math.random() * 8) + 1;
+                    if (progress > 100) progress = 100;
+                    
+                    document.getElementById('deploy-progress-bar').style.width = `${progress}%`;
+                    document.getElementById('deploy-percentage').textContent = `${progress}%`;
+                    
+                    // 添加日志
+                    let logMessage = '';
+                    if (progress <= 20) {
+                        document.getElementById('deploy-status').textContent = '准备部署';
+                        logMessage = `准备部署 ${service} 到 ${environment} 环境\n`;
+                        logMessage += `部署策略: ${strategy === 'direct' ? '直接部署' : 
+                                          strategy === 'blue-green' ? '蓝绿部署' : '滚动部署'}\n`;
+                    } else if (progress <= 40) {
+                        document.getElementById('deploy-status').textContent = '传输文件';
+                        logMessage = `传输版本包: ${version} 到目标服务器\n`;
+                    } else if (progress <= 60) {
+                        document.getElementById('deploy-status').textContent = '执行部署';
+                        logMessage = "解压文件并配置服务...\n";
+                    } else if (progress <= 80) {
+                        document.getElementById('deploy-status').textContent = '启动服务';
+                        logMessage = "启动服务并检查状态...\n";
+                    } else if (progress <= 95) {
+                        document.getElementById('deploy-status').textContent = '验证服务';
+                        logMessage = "验证服务是否正常运行...\n";
+                    } else {
+                        document.getElementById('deploy-status').textContent = '完成';
+                        logMessage = "部署完成，服务已上线\n";
+                        
+                        clearInterval(progressInterval);
+                        setTimeout(() => {
+                            isDeploying = false;
+                            
+                            // 显示成功通知
+                            addNotification({
+                                id: Date.now() + 6,
+                                type: 'deployment',
+                                message: `服务 ${service} 已成功部署到 ${environment === 'dev' ? '开发' : 
+                                          environment === 'pre' ? '预发布' : '生产'} 环境 (版本: ${version.split('-').pop()})`,
+                                level: 'info',
+                                time: new Date().toLocaleTimeString(),
+                                timestamp: Date.now()
+                            });
+                        }, 1000);
+                    }
+                    
+                    if (logMessage) {
+                        logElement.textContent += `[${new Date().toLocaleTimeString()}] ${logMessage}`;
+                        logElement.scrollTop = logElement.scrollHeight;
+                    }
+                }, 1000);
+            });
+            
+            // 版本服务筛选变化
+            document.getElementById('version-service-filter').addEventListener('change', (e) => {
+                const service = e.target.value;
+                const tableBody = document.getElementById('versions-table-body');
+                
+                if (!service) {
+                    tableBody.innerHTML = `
+                        <tr>
+                            <td colspan="7" class="px-6 py-8 text-center text-gray-500">
+                                <div class="flex flex-col items-center">
+                                    <i class="fa fa-tags text-primary text-2xl mb-2"></i>
+                                    <span>请选择服务查看版本记录</span>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                    return;
+                }
+                
+                // 模拟版本数据
+                const versions = [
+                    { version: 'v1.2.3', time: '2023-06-15 10:30', commit: 'a1b2c3d', status: 'success', envs: ['dev', 'pre'] },
+                    { version: 'v1.2.2', time: '2023-06-14 16:45', commit: 'e4f5g6h', status: 'success', envs: ['dev', 'pre', 'prod'] },
+                    { version: 'v1.2.1', time: '2023-06-13 09:20', commit: 'i7j8k9l', status: 'success', envs: ['prod'] },
+                    { version: 'v1.2.0', time: '2023-06-12 14:10', commit: 'm0n1o2p', status: 'failed', envs: [] },
+                    { version: 'v1.1.0', time: '2023-06-10 11:50', commit: 'q3r4s5t', status: 'success', envs: ['prod'] }
+                ];
+                
+                tableBody.innerHTML = versions.map(v => `
+                    <tr class="hover:bg-gray-50 transition-colors">
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">${service}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">${v.version}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${v.time}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-mono">${v.commit}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${v.status === 'success' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'}">
+                                <span class="status-dot ${v.status === 'success' ? 'bg-success' : 'bg-danger'}"></span>
+                                ${v.status === 'success' ? '成功' : '失败'}
+                            </span>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                            <div class="flex space-x-1">
+                                ${v.envs.includes('dev') ? '<span class="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-xs">开发</span>' : ''}
+                                ${v.envs.includes('pre') ? '<span class="px-2 py-0.5 bg-blue-100 text-blue-600 rounded text-xs">预发布</span>' : ''}
+                                ${v.envs.includes('prod') ? '<span class="px-2 py-0.5 bg-green-100 text-green-600 rounded text-xs">生产</span>' : ''}
+                            </div>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                            <button class="text-primary hover:text-primary/80">部署</button>
+                        </td>
+                    </tr>
+                `).join('');
+            });
+            
+            // 初始化日期选择器为今天
+            const today = new Date().toISOString().split('T')[0];
+            document.getElementById('history-date').value = today;
+            document.getElementById('upgrade-history-date').value = today;
+        }
+
+        // 更新当前时间
+        function updateCurrentTime() {
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString();
+            const dateStr = now.toLocaleDateString();
+            
+            document.getElementById('current-time').textContent = `${dateStr} ${timeStr}`;
+        }
+
+        // 初始化
+        function init() {
+            // 设置当前时间并定时更新
+            updateCurrentTime();
+            setInterval(updateCurrentTime, 1000);
+            
+            // 初始化图表
+            initCharts();
+            
+            // 初始化事件监听
+            initEventListeners();
+            
+            // 初始化WebSocket连接
+            initWebSocket();
+            
+            // 显示默认部分
+            showSection('dashboard');
+            
+            // 初始化告警规则
+            alertRules = [
+                {
+                    id: 1,
+                    name: '高CPU使用率告警',
+                    object: 'all',
+                    containerId: null,
+                    metric: 'cpu',
+                    threshold: '80',
+                    duration: '5',
+                    level: 'critical',
+                    enabled: true
+                },
+                {
+                    id: 2,
+                    name: '高内存使用率告警',
+                    object: 'all',
+                    containerId: null,
+                    metric: 'memory',
+                    threshold: '85',
+                    duration: '5',
+                    level: 'critical',
+                    enabled: true
+                },
+                {
+                    id: 3,
+                    name: '容器频繁重启告警',
+                    object: 'all',
+                    containerId: null,
+                    metric: 'restart',
+                    threshold: '',
+                    duration: '10',
+                    level: 'warning',
+                    enabled: true
+                }
+            ];
+            
+            renderAlertRules();
+        }
+
+        // 页面加载完成后初始化
+        window.addEventListener('DOMContentLoaded', init);
+
+        // 暴露函数到全局，供HTML中直接调用
+        window.showContainerDetails = showContainerDetails;
+        window.performContainerAction = performContainerAction;
+    </script>
+</body>
+</html>
